@@ -11,8 +11,8 @@ fn embedded_synthesizer_produces_deterministic_non_silent_wav() {
 
     let phonemes = synth.phonemes("Working. Shield efficiency reduced by 37%.");
     assert_eq!(phonemes.len(), 2);
-    assert!(!phonemes[0].is_empty());
-    assert!(!phonemes[1].is_empty());
+    assert_ne!(phonemes[0], "");
+    assert_ne!(phonemes[1], "");
 
     let opts = SynthesisOptions {
         seed: 42,

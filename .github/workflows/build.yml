@@ -96,9 +96,6 @@ jobs:
             . -> target
             android/rust-jni -> android/rust-jni/target
 
-      - name: Install cargo-ndk
-        uses: taiki-e/install-action@cargo-ndk
-
       - name: Set up Android SDK & NDK
         uses: android-actions/setup-android@v3
 
@@ -109,7 +106,12 @@ jobs:
 
       - name: Build Rust JNI library for arm64-v8a
         working-directory: android/rust-jni
-        run: cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --release
+        env:
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang
+        run: |
+          cargo build --target aarch64-linux-android --release
+          mkdir -p ../app/src/main/jniLibs/arm64-v8a
+          cp target/aarch64-linux-android/release/libpiper_lcars_jni.so ../app/src/main/jniLibs/arm64-v8a/
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
