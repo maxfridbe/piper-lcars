@@ -1,0 +1,150 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Linux (lcars-say)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting and lints
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+
+      - name: Build release binary
+        run: cargo build --release --bin lcars-say
+
+      - name: Run tests
+        run: cargo test --release
+
+      - name: Stage Linux binary
+        run: |
+          mkdir -p dist
+          cp target/release/lcars-say dist/lcars-say-linux-x86_64
+          chmod +x dist/lcars-say-linux-x86_64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lcars-say-linux-x86_64
+          path: dist/lcars-say-linux-x86_64
+
+  windows:
+    name: Windows (lcars-say.exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release executable
+        run: cargo build --release --bin lcars-say
+
+      - name: Run tests
+        run: cargo test --release
+
+      - name: Stage Windows executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target\release\lcars-say.exe dist\lcars-say-windows-x86_64.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lcars-say-windows-x86_64
+          path: dist/lcars-say-windows-x86_64.exe
+
+  android:
+    name: Android TTS Service APK (arm64-v8a)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            android/rust-jni -> android/rust-jni/target
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Set up Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK and build-tools
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Build Rust JNI library for arm64-v8a
+        working-directory: android/rust-jni
+        run: cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --release
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Assemble Android TTS APK
+        working-directory: android
+        run: gradle assembleDebug --no-daemon
+
+      - name: Stage Android APK
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/lcars-tts-android-arm64.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lcars-tts-android-arm64
+          path: dist/lcars-tts-android-arm64.apk
+
+  release:
+    name: Publish GitHub Release
+    needs: [linux, windows, android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/lcars-say-linux-x86_64
+            artifacts/lcars-say-windows-x86_64.exe
+            artifacts/lcars-tts-android-arm64.apk

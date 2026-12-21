@@ -1,0 +1,177 @@
+# piper-lcars (`lcars-say`)
+
+An ultra-minimal, pure-Rust, single-voice embedded [Piper (`piper1-gpl`)](https://github.com/OHF-Voice/piper1-gpl) text-to-speech engine, CLI (`lcars-say`), and Android `TextToSpeechService` APK for the Star Trek LCARS computer voice, ported from [Remade-With-Rust/mercury](https://github.com/Remade-With-Rust/mercury).
+
+Everything—the fine-tuned FP16 VITS neural voice weights and front-coded CMUdict lexicon—is compiled directly into a single self-contained binary with **zero external runtime dependencies**.
+
+## Highlights
+
+- **Single self-contained binary (~28 MB)**: ~400 KB of Rust code + ~27.5 MB byte-shuffled FP16+deflate Piper voice + ~728 KB front-coded CMUdict.
+- **Zero C/C++ or Python dependencies**: no ONNX Runtime, no `espeak-ng`, no `candle`, no TLS/network stack.
+- **1 runtime crate (`miniz_oxide`) & `#![forbid(unsafe_code)]`**: 100% safe pure Rust core.
+- **Cross-platform builds via GitHub Actions**:
+  - **Linux**: `lcars-say-linux-x86_64`
+  - **Windows**: `lcars-say-windows-x86_64.exe`
+  - **Android**: `lcars-tts-android-arm64.apk` (system-wide `TextToSpeechService` engine)
+- **Deterministic synthesis**: identical text and `--seed` produce byte-identical WAV/PCM output.
+- **Speech-ready text preprocessing**: built-in `--expand-text` (dates, times, currency, ordinals, decimals, numbers) and `--collapse-complex-text` (GUIDs, hex hashes, URLs, file paths, IP addresses, code blocks).
+
+## Building Locally
+
+### Linux & Windows CLI (`lcars-say`)
+
+```sh
+cargo build --release
+```
+
+Emits `target/release/lcars-say` on Linux or `target\release\lcars-say.exe` on Windows.
+
+For maximum local CPU speed (AVX2/FMA/AVX-512 on x86-64 or NEON on ARM64):
+
+```sh
+RUSTFLAGS="-C target-cpu=native" cargo build --release
+```
+
+### Android TTS Service APK (`lcars-tts-android-arm64.apk`)
+
+Requires Android SDK (API 35), Android NDK, `cargo-ndk`, JDK 17, Gradle 8.11+, and `rustup target add aarch64-linux-android`:
+
+```sh
+cd android/rust-jni
+cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --release
+cd ..
+gradle assembleDebug
+```
+
+After installing the APK (`adb install android/app/build/outputs/apk/debug/app-debug.apk`), open **Android Settings → Accessibility / System → Text-to-speech output** and select **LCARS Voice** as the preferred engine. You can also launch the **LCARS Voice** app directly to test-speak phrases.
+
+### GitHub Actions CI/CD
+
+Pushing to `main`, opening a pull request, or manually dispatching `.github/workflows/build.yml` builds and uploads all three artifacts:
+- `lcars-say-linux-x86_64`
+- `lcars-say-windows-x86_64.exe`
+- `lcars-tts-android-arm64.apk`
+
+Pushing a version tag (e.g., `git tag v0.1.0 && git push --tags`) automatically publishes all three files to a GitHub Release.
+
+## CLI Usage (`lcars-say`)
+
+```sh
+# Synthesize text directly to a WAV file
+lcars-say "Working. Long range sensors detect a class two nebula." -o lcars.wav
+
+# Read from a file, collapse GUIDs/URLs/paths, and expand dates/times/numbers
+lcars-say --fromfile report.txt --collapse-complex-text -expandtext -o report.wav
+
+# Stream raw 16-bit LE mono PCM (22050 Hz) directly to an audio player
+echo "Red alert. All hands to battle stations." | lcars-say --output-raw | aplay -r 22050 -f S16_LE -t raw -
+# or with PipeWire:
+echo "Authorization accepted." | lcars-say --output-raw | pw-play --rate 22050 --channels 1 --format s16 -
+
+# Preview preprocessed text without synthesizing audio
+lcars-say --collapse-complex-text -expandtext --dry-run \
+  "Job 686c7a8a-942b-48ee-b95f-2af69633fea0 completed on 2026-12-21 at 14:30 (99.5%)."
+# -> Job identifier completed on December twenty first, twenty twenty six at fourteen thirty (ninety nine point five percent).
+```
+
+### Options
+
+| Flag | Aliases | Description |
+|---|---|---|
+| `-o <PATH>` | `-f`, `--output-file`, `--output_file` | Write 16-bit mono WAV to `PATH` (`-` for stdout; default: `out.wav`) |
+| `--output-raw` | `--output_raw` | Write raw 16-bit little-endian mono PCM to stdout |
+| `--from-file <PATH>` | `--fromfile`, `-fromfile` | Read UTF-8 input text from `PATH` |
+| `--expand-text` | `-expandtext`, `--expandtext` | Expand ISO/slash dates, 12/24h times, currency, ordinals, decimals, negatives, percentages, temperatures, versions, and numbers |
+| `--collapse-complex-text` | `-collapsecomplextext` | Collapse GUIDs/UUIDs, hex hashes/addresses, URLs, emails, file paths, IPv4/IPv6 addresses, opaque tokens, and fenced code blocks |
+| `--speed <FLOAT>` | | Playback speed multiplier (default: `0.85`) |
+| `--volume <FLOAT>` | | Output volume gain multiplier with soft limiting (default: `1.2` = +20%) |
+| `--length-scale <FLOAT>` | `--length_scale` | Piper length scale (sets `speed = 1 / length-scale`) |
+| `--noise-scale <FLOAT>` | `--noise_scale` | Acoustic noise scale override (`0.0` = fully deterministic) |
+| `--noise-w <FLOAT>` | `--noise_w` | Duration noise scale override |
+| `--seed <U64>` | | Deterministic PRNG seed (default: `0`) |
+| `--sentence-silence <SEC>` | `--sentence_silence` | Silence gap between sentences in seconds (default: `0.2`) |
+| `--phonemes` | | Print per-sentence espeak-compatible IPA phonemes and exit |
+| `--dry-run` | | Print preprocessed text after collapse/expand transforms and exit |
+| `-h`, `--help` | | Show help message |
+| `-V`, `--version` | | Show version |
+
+When both `--collapse-complex-text` and `--expand-text` are passed, complex machine tokens are collapsed first so GUIDs, hashes, and URLs are never partially expanded into digit strings.
+
+## Rust Library API
+
+```rust
+use piper_lcars::{
+    SynthesisOptions, Synthesizer, collapse_complex_text, expand_text,
+};
+
+fn main() -> Result<(), piper_lcars::Error> {
+    let synth = Synthesizer::new()?;
+    let cleaned = expand_text(&collapse_complex_text(
+        "Session 686c7a8a-942b-48ee-b95f-2af69633fea0 verified at 14:30.",
+    ));
+    let opts = SynthesisOptions {
+        seed: 42,
+        ..SynthesisOptions::default()
+    };
+    let audio = synth.synthesize(&cleaned, &opts)?;
+    let wav_bytes = audio.to_wav_bytes()?;
+    std::fs::write("lcars.wav", wav_bytes)?;
+    Ok(())
+}
+```
+
+## Repository Layout
+
+```
+.
+├── .github/workflows/build.yml   CI/CD for Linux, Windows (.exe), and Android (.apk)
+├── assets/
+│   ├── voice.bin                 Embedded FP16+deflate LCARS Piper VITS voice (~27.5 MB)
+│   └── cmudict.bin               Embedded front-coded+deflate CMUdict (~728 KB)
+├── src/
+│   ├── lib.rs                    Public API (Synthesizer, SynthesisOptions, Audio, Error)
+│   ├── main.rs                   lcars-say standalone CLI
+│   ├── text.rs                   Opt-in collapse_complex_text & expand_text preprocessors
+│   ├── g2p.rs                    Sentence splitter, CMUdict lookup, espeak-compatible G2P
+│   ├── format.rs                 PLCV/PLCD asset readers, IEEE-754 f16 decoder, WAV encoder
+│   ├── kernels.rs                Safe (#![forbid(unsafe_code)]) DSP & linear algebra kernels
+│   ├── vits.rs                   Flat Vec<f32> VITS inference engine
+│   └── error.rs                  Canonical Error struct with Backtrace
+├── android/
+│   ├── rust-jni/                 Minimal JNI cdylib bridge wrapping piper-lcars
+│   └── app/                      Zero-AndroidX Kotlin Android TextToSpeechService APK
+└── tools/
+    ├── pack_voice.py             Stdlib-only Piper ONNX -> assets/voice.bin + cmudict.bin packer
+    ├── slice_sample.py           Reference WAV slicer for dataset preparation
+    └── lcars_corpus.txt          LCARS + Harvard training corpus
+```
+
+### Size Breakdown
+
+| Component | Raw Size | Embedded Size |
+|---|---:|---:|
+| Piper `medium` VITS weights (15.65M params) | 63.2 MB (FP32 `.onnx`) | ~27.5 MB (byte-shuffled FP16 + deflate) |
+| CMUdict lexicon (126k entries) | 3.5 MB (`cmudict.dict`) | ~728 KB (front-coded + 1-byte phones + deflate) |
+| `lcars-say` Rust executable (LTO + stripped) | — | ~400 KB |
+| **Total standalone binary / Android APK** | — | **~28–29 MB** |
+
+## Packing a Custom `piper1-gpl` Voice
+
+Any single-speaker en-US `piper1-gpl` `.onnx` + `.onnx.json` checkpoint (`x_low`, `low`, `medium`, or `high`) can be packed into `assets/voice.bin` using Python standard library only:
+
+```sh
+python3 tools/pack_voice.py \
+  --onnx path/to/lcars.onnx \
+  --config path/to/lcars.onnx.json \
+  --cmudict path/to/cmudict.dict \
+  --out-dir assets
+
+cargo build --release
+```
+
+## Credits & License
+
+- **Code**: Dual-licensed under `MIT OR Apache-2.0`.
+- **VITS & clean-room en-US G2P design**: ported from [Remade-With-Rust/mercury](https://github.com/Remade-With-Rust/mercury) (`ffai-mercury`).
+- **Voice architecture & training**: [OHF-Voice/piper1-gpl](https://github.com/OHF-Voice/piper1-gpl).
+- **Pronunciation lexicon**: [CMUdict](https://github.com/cmusphinx/cmudict) (BSD-2-Clause).

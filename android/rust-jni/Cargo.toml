@@ -1,0 +1,37 @@
+[package]
+name = "piper-lcars-jni"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+description = "JNI bridge exposing piper-lcars as an Android TextToSpeechService native library"
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "piper_lcars_jni"
+crate-type = ["cdylib"]
+
+[dependencies]
+jni = { version = "0.21", default-features = false }
+piper-lcars = { path = "../.." }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[lints.rust]
+ambiguous_negative_literals = "warn"
+redundant_imports = "warn"
+trivial_numeric_casts = "warn"
+unsafe_code = "warn"
+unused_lifetimes = "warn"
+
+[lints.clippy]
+complexity = { level = "warn", priority = -1 }
+correctness = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+suspicious = { level = "warn", priority = -1 }

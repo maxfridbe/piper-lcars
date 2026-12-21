@@ -1,0 +1,261 @@
+Working.
+Unable to comply.
+Authorization accepted.
+Authorization code required.
+Please state your authorization code.
+Access to that information is restricted to command level personnel.
+Access denied.
+Access granted.
+Warning.
+Red alert. All hands to battle stations.
+Yellow alert. Raise shields.
+Stand down from red alert.
+Long range sensors detect a class two nebula, approximately four light years from our present position.
+The nebula contains high concentrations of ionized hydrogen and trace amounts of omicron particles.
+Shield efficiency within the cloud will be reduced by thirty seven percent.
+Recommend reducing speed to one quarter impulse before entering.
+Navigational deflector is operating within normal parameters.
+The ship's chronometer reads fourteen hundred hours, twenty two minutes.
+There are four hundred and twelve crew members aboard.
+Three are currently located in the arboretum on deck eleven.
+The temperature in the observation lounge has been adjusted to twenty one degrees.
+Coolant pressure in the secondary system is falling.
+Engineering has been notified.
+Warp core breach in progress.
+Warp core containment field is holding at ninety four percent.
+Antimatter containment pods are stable.
+Dilithium crystal matrix alignment is within nominal tolerances.
+Impulse engines are online and standing by.
+Warp drive is offline for scheduled maintenance.
+Auxiliary power has been rerouted to structural integrity fields.
+Life support systems on decks four through nine are functioning normally.
+Environmental controls are set to standard class M atmosphere.
+Gravity plating on deck seven has been restored.
+Subspace communications array is ready for transmission.
+Receiving incoming hail on standard Starfleet frequencies.
+Encrypted subspace message received from Starfleet Command.
+Transporter room two is ready for beam out.
+Transporter lock established on three life signs.
+Biofilters have detected no anomalous organisms.
+Energizing transporter beam.
+Holodeck three program is loaded and ready.
+Safety protocols are engaged.
+Warning. Holodeck safety protocols have been disengaged.
+Replicator pattern buffer calibrated.
+Tea, Earl Grey, hot, is ready.
+Phaser banks are charged and ready to fire.
+Photon torpedo tubes one through four are loaded.
+Quantum torpedo inventory stands at forty eight units.
+Tactical sensors indicate two vessels approaching at warp six.
+Vessel configuration matches a Romulan warbird.
+Cloaking field fluctuation detected at bearing two one five mark zero four.
+Tractor beam emitter is offline.
+Shuttlebay two depressurization sequence initiated.
+Shuttlecraft Galileo is cleared for departure.
+Docking clamps released.
+Course laid in for Starbase seventy four.
+Estimated time of arrival at warp eight is six hours, fourteen minutes.
+Standard orbit achieved around planet four.
+Atmospheric composition is seventy eight percent nitrogen and twenty one percent oxygen.
+Surface temperature is sixteen degrees Celsius.
+Subspace distortion detected thirty thousand kilometers off the starboard bow.
+Tachyon emissions are increasing exponentially.
+Chroniton radiation levels exceed safety thresholds.
+Medical emergency reported in cargo bay three.
+Emergency Medical Hologram has been activated.
+Sickbay reports all casualties are in stable condition.
+Security teams have been dispatched to deck twelve, section four.
+Intruder alert on deck five.
+Force fields erected around main engineering.
+Computer core memory utilization is at sixty two percent.
+Diagnostic level three completed with zero errors detected.
+Level one diagnostic requires taking primary systems offline.
+Library computer access and retrieval system is fully operational.
+Database search complete. Fourteen matching records found.
+Displaying schematic on main viewscreen.
+Audio log recorded at stardate four seven six three four point four.
+Personal log entry saved to encrypted storage.
+Timer set for five minutes.
+Reminder scheduled for zero eight hundred hours.
+System shutdown sequence initiated.
+All primary subsystems have been transferred to standby mode.
+Backup generators are operating at one hundred percent capacity.
+Battery reserves will sustain life support for seventy two hours.
+Network latency to sector zero zero one is twelve milliseconds.
+Verification checksum matches archival records.
+Configuration update applied successfully.
+No anomalies detected in local subspace.
+The birch canoe slid on the smooth planks.
+Glue the sheet to the dark blue background.
+It's easy to tell the depth of a well.
+These days a chicken leg is a rare dish.
+Rice is often served in round bowls.
+The juice of lemons makes fine punch.
+The box was thrown beside the parked truck.
+The hogs were fed chopped corn and garbage.
+Four hours of steady work faced us.
+A large size in stockings is hard to sell.
+The boy was there when the sun rose.
+A rod is used to catch pink salmon.
+The source of the huge river is the clear spring.
+Kick the ball straight and follow through.
+Help the woman get back to her feet.
+A pot of tea helps to pass the evening.
+Smoky fires lack flame and heat.
+The soft cushion broke the man's fall.
+The salt breeze came across from the sea.
+The girl at the booth sold fifty bonds.
+The small pup gnawed a hole in the sock.
+The fish twisted and turned on the bent hook.
+Press the pants and sew a button on the vest.
+The swan dive was far short of perfect.
+The beauty of the view stunned the young boy.
+Two blue fish swam in the tank.
+Her purse was full of useless trash.
+The colt reared and threw the tall rider.
+It snowed, rained, and hailed the same morning.
+Read verse out loud for pleasure.
+Hoist the load to your left shoulder.
+Take the winding path to reach the lake.
+Note closely the size of the gas tank.
+Wipe the grease off his dirty face.
+Mend the coat before you go out.
+The wrist was badly strained and hung limp.
+The stray cat gave birth to kittens.
+The young girl gave no clear response.
+The meal was cooked before the bell rang.
+What joy there is in living.
+A king ruled the state in the early days.
+The ship was torn apart on the sharp reef.
+Sickness kept him home the third week.
+The wide road shimmered in the hot sun.
+The lazy cow lay in the cool grass.
+Lift the square stone over the fence.
+The rope will bind the seven books at once.
+Hop over the fence and plunge in.
+The friendly gang left the drug store.
+Mesh wire keeps chicks inside.
+The frosty air passed through the coat.
+The crooked maze failed to fool the mouse.
+Adding fast leads to wrong sums.
+The show was a flop from the very start.
+A saw is a tool used for making boards.
+The wagon moved on well oiled wheels.
+March the soldiers past the next hill.
+A cup of sugar makes sweet fudge.
+Place a rosebush near the porch steps.
+Both lost their lives in the raging storm.
+We talked of the slide show in the circus.
+Use a pencil to write the first draft.
+He ran half way to the hardware store.
+The clock struck to mark the third period.
+A small creek cut across the field.
+Cars and busses stalled in snow drifts.
+The set of china hit the floor with a crash.
+This is a grand season for hikes on the road.
+The dune rose from the edge of the water.
+Those words were the cue for the actor to leave.
+A yacht slid around the point into the bay.
+The two met while playing on the sand.
+The ink stain dried on the finished page.
+The walled town was seized without a fight.
+The lease ran out in sixteen weeks.
+A tame squirrel makes a nice pet.
+The horn of the car woke the sleeping cop.
+The heart beat strongly and with firm strokes.
+The pearl was worn in a thin silver ring.
+The fruit peel was cut in thick slices.
+The Navy attacked the big task force.
+See the cat glaring at the scared mouse.
+There are more than two factors here.
+The hat brim was wide and too droopy.
+The lawyer tried to lose his case.
+The grass curled around the fence post.
+Cut the pie into large parts.
+Men strive but seldom get rich.
+Always close the barn door tight.
+He lay prone and hardly moved a limb.
+The slush lay deep along the street.
+A wisp of cloud hung in the blue air.
+A pound of sugar costs more than eggs.
+The fin was sharp and cut the clear water.
+The play seems dull and quite stupid.
+Bail the boat to stop it from sinking.
+The term ended in late June that year.
+A tusk is used to make costly gifts.
+Ten pins were set in order.
+The bill was paid every third week.
+Oak is strong and also gives shade.
+Cats and dogs each hate the other.
+The pipe began to rust while new.
+Open the crate but don't break the glass.
+Add the sum to the product of these three.
+Thieves who rob friends deserve jail.
+The ripe taste of cheese improves with age.
+Act on these orders with great speed.
+The hog crawled under the high fence.
+Move the vat over the hot fire.
+The bark of the pine tree was shiny and dark.
+Leaves turn brown and yellow in the fall.
+The pennant waved when the wind blew.
+Split the log with a quick, sharp blow.
+Burn peat after the logs give out.
+He ordered peach pie with ice cream.
+Weave the carpet on the right hand side.
+Hemp is a weed found in parts of the tropics.
+A lame back kept his score low.
+We find joy in the simplest things.
+Type out three lists of orders.
+The harder he tried the less he got done.
+The boss ran the show with a watchful eye.
+The cup cracked and spilled its contents.
+Paste can cleanse the most dirty brass.
+The slang word for raw whiskey is booze.
+It caught its hind paw in a rusty trap.
+The wharf could be seen at the farther shore.
+Feel the heat of the weak dying flame.
+The tiny girl took off her hat.
+A cramp is no small danger on a swim.
+He said the same phrase thirty times.
+Pluck the bright rose without leaves.
+Two plus seven is less than ten.
+The glow deepened in the eyes of the sweet girl.
+Bring your problems to the wise chief.
+Write a fond note to the friend you cherish.
+Clothes and lodging are free to new men.
+We frown when events take a bad turn.
+Port is a strong wine with a smoky taste.
+The young kid jumped the rusty gate.
+Guess the results from the first scores.
+A salt pickle tastes fine with ham.
+The just claim got the right verdict.
+These thistles bend in a high wind.
+Pure bred poodles have curls.
+The tree top waved in a graceful way.
+The spot on the blotter was made by green ink.
+Mud was spattered on the front of his white shirt.
+The cigar burned a hole in the desk top.
+The empty flask stood on the tin tray.
+A quick gasp can bring you back to life.
+The urge to write short stories is rare.
+The pencils have all been used.
+The pirates seized the crew of the lost ship.
+We tried to replace the coin but failed.
+She sewed the torn coat quite neatly.
+The sofa cushion is red and of light weight.
+The jacket hung on the back of the wide chair.
+At that high level the air is pure.
+Drop the two when you add the figures.
+A filing case is now hard to buy.
+An abrupt start does not win the prize.
+Wood is best for making toys and blocks.
+The office paint was a dull, sad tan.
+He knew the skill of the great young actress.
+A rag will soak up spilled water.
+A shower of sparks rose from the hot ash.
+The express train zoomed past the small station.
+Zero, one, two, three, four, five, six, seven, eight, nine, ten.
+Eleven, twelve, thirteen, fourteen, fifteen, sixteen, seventeen, eighteen, nineteen, twenty.
+Thirty, forty, fifty, sixty, seventy, eighty, ninety, one hundred, one thousand.
+Alpha, bravo, charlie, delta, echo, foxtrot, golf, hotel, india, juliet, kilo, lima, mike.
+November, oscar, papa, quebec, romeo, sierra, tango, uniform, victor, whiskey, xray, yankee, zulu.

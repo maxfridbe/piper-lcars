@@ -1,0 +1,80 @@
+package com.lcars.tts
+
+import android.media.AudioFormat
+import android.speech.tts.SynthesisCallback
+import android.speech.tts.SynthesisRequest
+import android.speech.tts.TextToSpeech
+import android.speech.tts.TextToSpeechService
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Android system-wide Text-to-Speech service backed by the embedded LCARS Piper voice.
+ */
+class LcarsTtsService : TextToSpeechService() {
+    private val stopped = AtomicBoolean(false)
+
+    override fun onCreate() {
+        super.onCreate()
+        LcarsEngine.nativeInit()
+    }
+
+    override fun onIsLanguageAvailable(lang: String?, country: String?, variant: String?): Int {
+        if (!lang.equals("eng", ignoreCase = true) && !lang.equals("en", ignoreCase = true)) {
+            return TextToSpeech.LANG_NOT_SUPPORTED
+        }
+        return if (country.isNullOrEmpty() || country.equals("USA", ignoreCase = true) || country.equals("US", ignoreCase = true)) {
+            TextToSpeech.LANG_COUNTRY_AVAILABLE
+        } else {
+            TextToSpeech.LANG_AVAILABLE
+        }
+    }
+
+    override fun onGetLanguage(): Array<String> = arrayOf("eng", "USA", "")
+
+    override fun onLoadLanguage(lang: String?, country: String?, variant: String?): Int {
+        val status = onIsLanguageAvailable(lang, country, variant)
+        if (status >= TextToSpeech.LANG_AVAILABLE) {
+            LcarsEngine.nativeInit()
+        }
+        return status
+    }
+
+    override fun onStop() {
+        stopped.set(true)
+    }
+
+    override fun onSynthesizeText(request: SynthesisRequest?, callback: SynthesisCallback?) {
+        if (request == null || callback == null) {
+            return
+        }
+        stopped.set(false)
+
+        val text = request.charSequenceText?.toString()?.trim().orEmpty()
+        val sampleRate = LcarsEngine.nativeSampleRate()
+        if (callback.start(sampleRate, AudioFormat.ENCODING_PCM_16BIT, 1) != TextToSpeech.SUCCESS) {
+            return
+        }
+        if (text.isEmpty()) {
+            callback.done()
+            return
+        }
+
+        // Map Android's 100-based speech rate onto the 0.85 LCARS baseline speed.
+        val ratePct = request.speechRate.coerceIn(25, 300)
+        val speed = (ratePct / 100.0f) * 0.85f
+        val pcm = LcarsEngine.nativeSynthesizePcm16(text, speed, 1.2f, true)
+
+        val maxChunk = callback.maxBufferSize.coerceAtLeast(1024)
+        var offset = 0
+        while (offset < pcm.size && !stopped.get()) {
+            val len = minOf(maxChunk, pcm.size - offset)
+            if (callback.audioAvailable(pcm, offset, len) != TextToSpeech.SUCCESS) {
+                return
+            }
+            offset += len
+        }
+        if (!stopped.get()) {
+            callback.done()
+        }
+    }
+}
