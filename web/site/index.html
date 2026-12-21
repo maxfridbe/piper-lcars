@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LCARS Vocal Synthesis — Piper WASM Console</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Antonio:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./lcars.css" />
+</head>
+<body>
+  <div class="lcars-shell">
+    <!-- TOP LCARS FRAME (Classic thelcars.com elbow + segmented header bar) -->
+    <header class="lcars-top">
+      <div class="lcars-top-left">
+        <div class="sidebar-cap bg-african-violet">LCARS 47634</div>
+        <div class="elbow-top-left bg-african-violet">
+          <div class="elbow-cutout-top"></div>
+        </div>
+      </div>
+      <div class="lcars-top-right">
+        <div class="banner-row">
+          <div class="banner-meta">
+            <span class="badge-code">PIPER1-GPL · PURE RUST WASM</span>
+            <span id="engine-status" class="status-pill status-loading">INITIALIZING CORE...</span>
+          </div>
+          <h1 class="lcars-title">LCARS VOCAL SYNTHESIS</h1>
+        </div>
+        <div class="bar-strip">
+          <span class="seg seg-1 bg-african-violet"></span>
+          <span class="seg seg-2 bg-orange"></span>
+          <span class="seg seg-3 bg-butterscotch"></span>
+          <span class="seg seg-4 bg-bluey"></span>
+          <span class="seg seg-5 bg-almond-creme"></span>
+          <span class="seg seg-cap bg-mars"></span>
+        </div>
+      </div>
+    </header>
+
+    <!-- MAIN LCARS FRAME (Bottom elbow + left telemetry rail + synthesis deck) -->
+    <div class="lcars-body">
+      <aside class="lcars-sidebar" aria-label="LCARS Controls and Presets">
+        <div class="elbow-bottom-left bg-butterscotch">
+          <div class="elbow-cutout-bottom"></div>
+        </div>
+        <div class="rail-section-label">PRESET TRANSMISSIONS</div>
+        <button class="rail-btn bg-orange" data-preset="nebula" type="button">
+          <span class="code">01-412</span> NEBULA REPORT
+        </button>
+        <button class="rail-btn bg-red" data-preset="redalert" type="button">
+          <span class="code">02-991</span> RED ALERT
+        </button>
+        <button class="rail-btn bg-african-violet" data-preset="log" type="button">
+          <span class="code">03-634</span> LOG + GUID
+        </button>
+        <button class="rail-btn bg-bluey" data-preset="chrono" type="button">
+          <span class="code">04-143</span> CHRONOMETER
+        </button>
+        <button class="rail-btn bg-barley" data-preset="diagnostic" type="button">
+          <span class="code">05-256</span> DIAGNOSTIC
+        </button>
+
+        <div class="rail-section-label">CONSOLE AUDIO</div>
+        <button id="chime-toggle" class="rail-btn bg-almond" type="button" aria-pressed="true">
+          <span class="code">CHIME</span> ENABLED
+        </button>
+        <button id="reset-btn" class="rail-btn bg-lilac" type="button">
+          <span class="code">RESET</span> DEFAULTS
+        </button>
+
+        <div class="rail-filler bg-true-mauve">
+          <span class="code">22050 HZ</span>
+        </div>
+      </aside>
+
+      <main class="lcars-main">
+        <!-- INPUT PANEL -->
+        <section class="deck-panel" aria-labelledby="input-heading">
+          <div class="panel-header">
+            <h2 id="input-heading">VOICE INPUT BUFFER</h2>
+            <div class="panel-header-actions">
+              <span id="char-count" class="mono-tag">0 CHARS</span>
+              <button id="clear-btn" class="pill-btn pill-sm bg-almond" type="button">CLEAR</button>
+            </div>
+          </div>
+          <textarea
+            id="text-input"
+            rows="4"
+            spellcheck="true"
+            placeholder="Enter text for LCARS vocal synthesis..."
+          >Long range sensors detect a class two nebula. Shield efficiency reduced by 37%. Session 686c7a8a-942b-48ee-b95f-2af69633fea0 verified on 2026-12-21 at 14:30.</textarea>
+
+          <!-- PREPROCESS TOGGLES + ACTION PILLS -->
+          <div class="action-bar">
+            <div class="toggle-group">
+              <button id="toggle-collapse" class="pill-btn pill-toggle active bg-african-violet" type="button" aria-pressed="true">
+                COLLAPSE COMPLEX: ON
+              </button>
+              <button id="toggle-expand" class="pill-btn pill-toggle active bg-bluey" type="button" aria-pressed="true">
+                EXPAND TEXT: ON
+              </button>
+            </div>
+            <div class="primary-actions">
+              <button id="preview-btn" class="pill-btn bg-barley" type="button" disabled>
+                PREVIEW IPA
+              </button>
+              <button id="synth-btn" class="pill-btn pill-engage bg-orange" type="button" disabled>
+                ENGAGE SYNTHESIS
+              </button>
+              <a id="download-link" class="pill-btn bg-almond-creme disabled" download="lcars.wav" aria-disabled="true">
+                DOWNLOAD WAV
+              </a>
+            </div>
+          </div>
+        </section>
+
+        <!-- SETTINGS GRID -->
+        <section class="deck-panel" aria-labelledby="params-heading">
+          <div class="panel-header">
+            <h2 id="params-heading">SYNTHESIS PARAMETERS</h2>
+            <span class="mono-tag">DETERMINISTIC VITS · FP16 EMBEDDED</span>
+          </div>
+          <div class="params-grid">
+            <label class="param-card">
+              <div class="param-top">
+                <span>SPEED</span>
+                <output id="val-speed">0.85x</output>
+              </div>
+              <input id="opt-speed" type="range" min="0.50" max="1.50" step="0.05" value="0.85" />
+            </label>
+
+            <label class="param-card">
+              <div class="param-top">
+                <span>VOLUME (SOFT-LIMITED)</span>
+                <output id="val-volume">1.20x</output>
+              </div>
+              <input id="opt-volume" type="range" min="0.20" max="2.00" step="0.05" value="1.20" />
+            </label>
+
+            <label class="param-card">
+              <div class="param-top">
+                <span>NOISE SCALE</span>
+                <output id="val-noise-scale">0.667</output>
+              </div>
+              <input id="opt-noise-scale" type="range" min="0.00" max="1.00" step="0.001" value="0.667" />
+            </label>
+
+            <label class="param-card">
+              <div class="param-top">
+                <span>NOISE W (DURATION)</span>
+                <output id="val-noise-w">0.800</output>
+              </div>
+              <input id="opt-noise-w" type="range" min="0.00" max="1.00" step="0.01" value="0.80" />
+            </label>
+
+            <label class="param-card">
+              <div class="param-top">
+                <span>SENTENCE SILENCE</span>
+                <output id="val-silence">0.20 s</output>
+              </div>
+              <input id="opt-silence" type="range" min="0.00" max="1.00" step="0.05" value="0.20" />
+            </label>
+
+            <label class="param-card">
+              <div class="param-top">
+                <span>RNG SEED</span>
+                <output id="val-seed">0</output>
+              </div>
+              <input id="opt-seed" type="number" min="0" max="4294967295" step="1" value="0" />
+            </label>
+          </div>
+        </section>
+
+        <!-- OUTPUT & WAVEFORM DECK -->
+        <section class="deck-panel" aria-labelledby="output-heading">
+          <div class="panel-header">
+            <h2 id="output-heading">ACOUSTIC TELEMETRY &amp; PLAYBACK</h2>
+            <div class="telemetry-row">
+              <span class="tele-chip">DUR: <strong id="meta-duration">--</strong></span>
+              <span class="tele-chip">TIME: <strong id="meta-elapsed">--</strong></span>
+              <span class="tele-chip">SPEED: <strong id="meta-rtf">--</strong></span>
+              <span class="tele-chip">SIZE: <strong id="meta-size">--</strong></span>
+            </div>
+          </div>
+
+          <canvas id="waveform" width="900" height="110" aria-label="Synthesized audio waveform"></canvas>
+          <audio id="audio-player" controls></audio>
+
+          <div class="readout-grid">
+            <div class="readout-box">
+              <div class="readout-label">PREPROCESSED TEXT</div>
+              <pre id="preprocessed-out">—</pre>
+            </div>
+            <div class="readout-box">
+              <div class="readout-label">IPA PHONEMES (CMUDICT CLEAN-ROOM G2P)</div>
+              <pre id="phonemes-out">—</pre>
+            </div>
+          </div>
+        </section>
+
+        <!-- BOTTOM LCARS BAR -->
+        <footer class="lcars-footer">
+          <div class="bar-strip bar-strip-bottom">
+            <span class="seg seg-1 bg-butterscotch"></span>
+            <span class="seg seg-2 bg-african-violet"></span>
+            <span class="seg seg-3 bg-orange"></span>
+            <span class="seg seg-4 bg-bluey"></span>
+          </div>
+          <div class="footer-note">
+            100% LOCAL IN-BROWSER WASM · ZERO SERVER CALLS · INSPIRED BY <a href="https://www.thelcars.com/" target="_blank" rel="noopener noreferrer">THELCARS.COM</a> CLASSIC THEME
+          </div>
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

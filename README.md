@@ -12,7 +12,8 @@ Everything—the fine-tuned FP16 VITS neural voice weights and front-coded CMUdi
 - **Cross-platform builds via GitHub Actions**:
   - **Linux**: `lcars-say-linux-x86_64`
   - **Windows**: `lcars-say-windows-x86_64.exe`
-  - **Android**: `lcars-tts-android-arm64.apk` (system-wide `TextToSpeechService` engine)
+  - **Android**: `lcars-tts-android-arm64.apk` (system-wide `TextToSpeechService` engine **plus** Open/Share document listener for PDF, HTML, Markdown, and TXT with notification dropdown shade controls for Play/Pause, Save WAV, and Share)
+  - **Web (GitHub Pages WASM)**: LCARS-themed in-browser voice console (styled after [thelcars.com](https://www.thelcars.com/) Classic Theme) running 100% locally in a Web Worker
 - **Deterministic synthesis**: identical text and `--seed` produce byte-identical WAV/PCM output.
 - **Speech-ready text preprocessing**: built-in `--expand-text` (dates, times, currency, ordinals, decimals, numbers) and `--collapse-complex-text` (GUIDs, hex hashes, URLs, file paths, IP addresses, code blocks).
 
@@ -43,7 +44,26 @@ cd ..
 gradle assembleDebug
 ```
 
-After installing the APK (`adb install android/app/build/outputs/apk/debug/app-debug.apk`), open **Android Settings → Accessibility / System → Text-to-speech output** and select **LCARS Voice** as the preferred engine. You can also launch the **LCARS Voice** app directly to test-speak phrases.
+After installing the APK (`adb install android/app/build/outputs/apk/debug/app-debug.apk`):
+- **System-wide TTS engine**: open **Android Settings → Accessibility / System → Text-to-speech output** and select **LCARS Voice**.
+- **Listen to documents (PDF / HTML / Markdown / TXT)**: tap **Open with** or **Share** on any `.pdf`, `.html`, `.md`, or `.txt` file (or shared text snippet) and choose **Listen with LCARS Voice**. HTML chrome (`<script>`, `<style>`, `<nav>`, etc.) and Markdown syntax are stripped automatically before synthesis.
+- **Notification dropdown shade controls**: playback streams through a foreground media service with a persistent dropdown shade offering **Play / Pause**, **Save** (exports to `Music/LCARS/<title>.wav`), **Share** (shares the synthesized `.wav` via `FileProvider`), and **Stop**.
+
+### GitHub Pages WASM Demo (`web/`)
+
+The browser demo embeds the full pure-Rust engine and LCARS voice inside a WebAssembly module running off the main thread in a Web Worker, wrapped in a Classic LCARS UI inspired by [thelcars.com](https://www.thelcars.com/) (Antonio typography, curved elbows, Classic palette, live waveform visualizer, IPA preview, and WAV download).
+
+To build and test locally:
+
+```sh
+(cd web/rust-wasm && cargo build --target wasm32-unknown-unknown --release)
+wasm-bindgen --target web --no-typescript --out-dir web/site/pkg \
+  web/rust-wasm/target/wasm32-unknown-unknown/release/piper_lcars_wasm.wasm
+python3 -m http.server 8080 --directory web/site
+# Open http://localhost:8080
+```
+
+Enabling **Settings → Pages → Source: GitHub Actions** on your GitHub repository automatically deploys `web/site/` via [.github/workflows/pages.yml](.github/workflows/pages.yml) on every push to `main`.
 
 ### GitHub Actions CI/CD
 
@@ -124,7 +144,11 @@ fn main() -> Result<(), piper_lcars::Error> {
 
 ```
 .
-├── .github/workflows/build.yml   CI/CD for Linux, Windows (.exe), and Android (.apk)
+├── .github/workflows/
+│   ├── build.yml                 CI/CD for Linux, Windows (.exe), and Android (.apk)
+│   └── pages.yml                 Builds wasm32 demo and deploys to GitHub Pages
+├── docs/
+│   └── TRAINING.md               End-to-end guide for training a custom embedded voice
 ├── assets/
 │   ├── voice.bin                 Embedded FP16+deflate LCARS Piper VITS voice (~27.5 MB)
 │   └── cmudict.bin               Embedded front-coded+deflate CMUdict (~728 KB)
@@ -139,7 +163,10 @@ fn main() -> Result<(), piper_lcars::Error> {
 │   └── error.rs                  Canonical Error struct with Backtrace
 ├── android/
 │   ├── rust-jni/                 Minimal JNI cdylib bridge wrapping piper-lcars
-│   └── app/                      Zero-AndroidX Kotlin Android TextToSpeechService APK
+│   └── app/                      Kotlin Android TextToSpeechService + PDF/HTML/MD/TXT reader & shade player
+├── web/
+│   ├── rust-wasm/                Minimal wasm-bindgen cdylib wrapping piper-lcars
+│   └── site/                     LCARS-themed static GitHub Pages app + Web Worker
 └── tools/
     ├── pack_voice.py             Stdlib-only Piper ONNX -> assets/voice.bin + cmudict.bin packer
     ├── slice_sample.py           Reference WAV slicer for dataset preparation
@@ -155,7 +182,9 @@ fn main() -> Result<(), piper_lcars::Error> {
 | `lcars-say` Rust executable (LTO + stripped) | — | ~400 KB |
 | **Total standalone binary / Android APK** | — | **~28–29 MB** |
 
-## Packing a Custom `piper1-gpl` Voice
+## Training & Packing a Different Embedded Voice
+
+See **[docs/TRAINING.md](docs/TRAINING.md)** for the full methodology used to create an embedded voice from a 60-second audio sample (reference slicing, zero-shot corpus bootstrapping with Qwen3-TTS/F5-TTS, Whisper QA filtering, `piper1-gpl` base-checkpoint fine-tuning, ONNX export, and FP16 packing).
 
 Any single-speaker en-US `piper1-gpl` `.onnx` + `.onnx.json` checkpoint (`x_low`, `low`, `medium`, or `high`) can be packed into `assets/voice.bin` using Python standard library only:
 

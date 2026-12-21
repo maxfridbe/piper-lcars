@@ -1,0 +1,69 @@
+name: Deploy GitHub Pages (WASM Demo)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-pages:
+    name: Build LCARS WASM Web Demo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            web/rust-wasm -> web/rust-wasm/target
+
+      - name: Install wasm-bindgen-cli matching Cargo.lock
+        run: |
+          WB_VER=$(awk '/name = "wasm-bindgen"/{f=1} f && /version = /{gsub(/"/,"",$3); print $3; exit}' web/rust-wasm/Cargo.lock)
+          echo "Installing wasm-bindgen-cli ${WB_VER}"
+          cargo install --locked wasm-bindgen-cli --version "${WB_VER}"
+
+      - name: Build piper-lcars-wasm
+        working-directory: web/rust-wasm
+        run: cargo build --target wasm32-unknown-unknown --release
+
+      - name: Generate JS/WASM bindings into web/site/pkg
+        run: |
+          mkdir -p web/site/pkg
+          wasm-bindgen --target web --no-typescript \
+            --out-dir web/site/pkg \
+            web/rust-wasm/target/wasm32-unknown-unknown/release/piper_lcars_wasm.wasm
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build-pages
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

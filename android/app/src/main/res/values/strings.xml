@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LCARS Voice</string>
+    <string name="listen_label">Listen with LCARS Voice</string>
     <string name="sample_text">Working. Long range sensors detect a class two nebula.</string>
 </resources>

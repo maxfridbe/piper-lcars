@@ -7,3 +7,5 @@ android/build
 android/app/build
 android/app/src/main/jniLibs
 android/local.properties
+web/rust-wasm/target
+web/site/pkg

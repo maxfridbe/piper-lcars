@@ -2,18 +2,17 @@ package com.lcars.tts
 
 import android.app.Activity
 import android.content.Intent
-import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
+import android.graphics.Color
 import android.os.Bundle
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
-import kotlin.concurrent.thread
+import androidx.core.content.ContextCompat
 
 /**
- * Minimal launcher and settings activity to preview LCARS speech and open Android TTS settings.
+ * Launcher and settings activity to preview LCARS speech in the notification shade
+ * and open Android's system TTS settings.
  */
 class LcarsSettingsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -22,46 +21,43 @@ class LcarsSettingsActivity : Activity() {
         val pad = (16 * resources.displayMetrics.density).toInt()
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.BLACK)
             setPadding(pad, pad, pad, pad)
         }
 
         val title = TextView(this).apply {
             text = getString(R.string.app_name)
             textSize = 22f
+            setTextColor(Color.parseColor("#EB943A"))
         }
         val input = EditText(this).apply {
             setText(getString(R.string.sample_text))
+            setTextColor(Color.parseColor("#FCC19F"))
         }
         val status = TextView(this).apply {
-            text = "Ready (embedded 22.05 kHz LCARS Piper voice)"
+            text = "Ready · Open or Share any PDF, HTML, Markdown, or TXT file to listen via the notification shade."
+            setTextColor(Color.parseColor("#BAA4E5"))
         }
         val speakBtn = Button(this).apply {
-            text = "Speak"
+            text = "Speak in Dropdown Shade"
+            setBackgroundColor(Color.parseColor("#EB943A"))
+            setTextColor(Color.BLACK)
             setOnClickListener {
                 val phrase = input.text.toString().trim()
                 if (phrase.isEmpty()) return@setOnClickListener
-                status.text = "Synthesizing..."
-                isEnabled = false
-                thread {
-                    try {
-                        val sr = LcarsEngine.nativeSampleRate()
-                        val pcm = LcarsEngine.nativeSynthesizePcm16(phrase, 0.85f, 1.2f, true)
-                        playPcm16(pcm, sr)
-                        runOnUiThread {
-                            status.text = "Done (${pcm.size / 2} samples @ $sr Hz)"
-                            isEnabled = true
-                        }
-                    } catch (err: Throwable) {
-                        runOnUiThread {
-                            status.text = "Error: ${err.message}"
-                            isEnabled = true
-                        }
-                    }
+                val intent = Intent(this@LcarsSettingsActivity, LcarsPlaybackService::class.java).apply {
+                    action = LcarsPlaybackService.ACTION_START
+                    putExtra(LcarsPlaybackService.EXTRA_TITLE, "LCARS Preview")
+                    putExtra(LcarsPlaybackService.EXTRA_TEXT, phrase)
                 }
+                ContextCompat.startForegroundService(this@LcarsSettingsActivity, intent)
+                status.text = "Playing in notification shade — swipe down to Play/Pause, Save, or Share."
             }
         }
         val settingsBtn = Button(this).apply {
             text = "Open Android TTS Settings"
+            setBackgroundColor(Color.parseColor("#8899FF"))
+            setTextColor(Color.BLACK)
             setOnClickListener {
                 startActivity(Intent("com.android.settings.TTS_SETTINGS"))
             }
@@ -73,31 +69,5 @@ class LcarsSettingsActivity : Activity() {
         layout.addView(settingsBtn)
         layout.addView(status)
         setContentView(layout)
-    }
-
-    private fun playPcm16(pcm: ByteArray, sampleRate: Int) {
-        if (pcm.isEmpty()) return
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build(),
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build(),
-            )
-            .setBufferSizeInBytes(pcm.size)
-            .setTransferMode(AudioTrack.MODE_STATIC)
-            .build()
-        track.write(pcm, 0, pcm.size)
-        track.play()
-        val durationMs = (pcm.size.toLong() * 1000L) / (sampleRate.toLong() * 2L)
-        Thread.sleep(durationMs + 150L)
-        track.release()
     }
 }
