@@ -3,7 +3,6 @@ name: Build
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -14,8 +13,33 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  version:
+    name: Compute YY.MMDD.## Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      cargo_ver: ${{ steps.ver.outputs.cargo_ver }}
+      android_code: ${{ steps.ver.outputs.android_code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Compute release version
+        id: ver
+        run: |
+          VERSION=$(bash tools/version.sh)
+          CARGO_VER=$(bash tools/version.sh --cargo)
+          ANDROID_CODE=$(bash tools/version.sh --android-code)
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "cargo_ver=${CARGO_VER}" >> "$GITHUB_OUTPUT"
+          echo "android_code=${ANDROID_CODE}" >> "$GITHUB_OUTPUT"
+          echo "Version: ${VERSION} (cargo ${CARGO_VER}, androidCode ${ANDROID_CODE})"
+
   linux:
     name: Linux (lcars-say)
+    needs: version
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,8 +55,10 @@ jobs:
           cargo fmt --check
           cargo clippy --all-targets -- -D warnings
 
-      - name: Build release binary
-        run: cargo build --release --bin lcars-say
+      - name: Inject Cargo version and build release binary
+        run: |
+          sed -i '0,/^version = .*/s//version = "${{ needs.version.outputs.cargo_ver }}"/' Cargo.toml
+          cargo build --release --bin lcars-say
 
       - name: Run tests
         run: cargo test --release
@@ -40,16 +66,17 @@ jobs:
       - name: Stage Linux binary
         run: |
           mkdir -p dist
-          cp target/release/lcars-say dist/lcars-say-linux-x86_64
-          chmod +x dist/lcars-say-linux-x86_64
+          cp target/release/lcars-say "dist/lcars-say-${{ needs.version.outputs.version }}-linux-x86_64"
+          chmod +x "dist/lcars-say-${{ needs.version.outputs.version }}-linux-x86_64"
 
       - uses: actions/upload-artifact@v4
         with:
           name: lcars-say-linux-x86_64
-          path: dist/lcars-say-linux-x86_64
+          path: dist/lcars-say-*-linux-x86_64
 
   windows:
     name: Windows (lcars-say.exe)
+    needs: version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -58,8 +85,13 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build release executable
-        run: cargo build --release --bin lcars-say
+      - name: Inject Cargo version and build release executable
+        shell: pwsh
+        run: |
+          $toml = Get-Content Cargo.toml -Raw
+          $toml = [regex]::Replace($toml, '(?m)^version = ".*"', 'version = "${{ needs.version.outputs.cargo_ver }}"', 1)
+          Set-Content Cargo.toml $toml -NoNewline
+          cargo build --release --bin lcars-say
 
       - name: Run tests
         run: cargo test --release
@@ -68,15 +100,16 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item target\release\lcars-say.exe dist\lcars-say-windows-x86_64.exe
+          Copy-Item target\release\lcars-say.exe "dist\lcars-say-${{ needs.version.outputs.version }}-windows-x86_64.exe"
 
       - uses: actions/upload-artifact@v4
         with:
           name: lcars-say-windows-x86_64
-          path: dist/lcars-say-windows-x86_64.exe
+          path: dist/lcars-say-*-windows-x86_64.exe
 
   android:
     name: Android TTS Service APK (arm64-v8a)
+    needs: version
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -96,13 +129,15 @@ jobs:
             . -> target
             android/rust-jni -> android/rust-jni/target
 
-      - name: Set up Android SDK & NDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android NDK and build-tools
+      - name: Locate preinstalled Android SDK & NDK
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
-          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          NDK_DIR=$(ls -d "${ANDROID_HOME}/ndk/"* 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$NDK_DIR" ]; then
+            NDK_DIR="${ANDROID_NDK_HOME}"
+          fi
+          echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
+          echo "Using ANDROID_HOME=${ANDROID_HOME}, NDK=${NDK_DIR}"
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" >/dev/null || true
 
       - name: Build Rust JNI library for arm64-v8a
         working-directory: android/rust-jni
@@ -120,22 +155,25 @@ jobs:
 
       - name: Assemble Android TTS APK
         working-directory: android
+        env:
+          LCARS_VERSION_NAME: ${{ needs.version.outputs.version }}
+          LCARS_VERSION_CODE: ${{ needs.version.outputs.android_code }}
         run: gradle assembleDebug --no-daemon
 
       - name: Stage Android APK
         run: |
           mkdir -p dist
-          cp android/app/build/outputs/apk/debug/app-debug.apk dist/lcars-tts-android-arm64.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk "dist/lcars-tts-${{ needs.version.outputs.version }}-arm64.apk"
 
       - uses: actions/upload-artifact@v4
         with:
           name: lcars-tts-android-arm64
-          path: dist/lcars-tts-android-arm64.apk
+          path: dist/lcars-tts-*-arm64.apk
 
   release:
     name: Publish GitHub Release
-    needs: [linux, windows, android]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [version, linux, windows, android]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -146,7 +184,10 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.version.outputs.version }}
+          name: piper-lcars ${{ needs.version.outputs.version }}
+          generate_release_notes: true
           files: |
-            artifacts/lcars-say-linux-x86_64
-            artifacts/lcars-say-windows-x86_64.exe
-            artifacts/lcars-tts-android-arm64.apk
+            artifacts/lcars-say-*-linux-x86_64
+            artifacts/lcars-say-*-windows-x86_64.exe
+            artifacts/lcars-tts-*-arm64.apk

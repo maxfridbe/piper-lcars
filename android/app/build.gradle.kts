@@ -11,8 +11,8 @@ android {
         applicationId = "com.lcars.tts"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = System.getenv("LCARS_VERSION_CODE")?.toIntOrNull() ?: 26122101
+        versionName = System.getenv("LCARS_VERSION_NAME") ?: "26.1221.01"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

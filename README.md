@@ -1,6 +1,21 @@
 # piper-lcars (`lcars-say`)
 
-An ultra-minimal, pure-Rust, single-voice embedded [Piper (`piper1-gpl`)](https://github.com/OHF-Voice/piper1-gpl) text-to-speech engine, CLI (`lcars-say`), and Android `TextToSpeechService` APK for the Star Trek LCARS computer voice, ported from [Remade-With-Rust/mercury](https://github.com/Remade-With-Rust/mercury).
+<p>
+  <a href="https://maxfridbe.github.io/piper-lcars/">
+    <img src="https://img.shields.io/badge/TRY%20IT%20LIVE-LCARS%20WASM%20Demo-eb943a?style=for-the-badge&logo=webassembly&logoColor=black" alt="Try It Live — LCARS WASM Demo" />
+  </a>
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/maxfridbe/piper-lcars">
+    <img src="https://img.shields.io/badge/Install%20with-Obtainium-6c47ff?style=for-the-badge&logo=android&logoColor=white" alt="Install with Obtainium" />
+  </a>
+  <a href="https://github.com/maxfridbe/piper-lcars/releases/latest">
+    <img src="https://img.shields.io/github/v/release/maxfridbe/piper-lcars?style=for-the-badge&color=0284c7&label=Latest%20Release" alt="Latest Release" />
+  </a>
+  <a href="https://buymeacoffee.com/maxfridbe">
+    <img src="https://img.shields.io/badge/Buy%20me%20a-Cup%20of%20Tokens-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black" alt="Buy me a cup of tokens" />
+  </a>
+</p>
+
+An ultra-minimal, pure-Rust, single-voice embedded [Piper (`piper1-gpl`)](https://github.com/OHF-Voice/piper1-gpl) text-to-speech engine, CLI (`lcars-say`), Android `TextToSpeechService` + document reader APK, and browser WASM console for the Star Trek LCARS computer voice, ported from [Remade-With-Rust/mercury](https://github.com/Remade-With-Rust/mercury).
 
 Everything—the fine-tuned FP16 VITS neural voice weights and front-coded CMUdict lexicon—is compiled directly into a single self-contained binary with **zero external runtime dependencies**.
 
@@ -65,14 +80,19 @@ python3 -m http.server 8080 --directory web/site
 
 Enabling **Settings → Pages → Source: GitHub Actions** on your GitHub repository automatically deploys `web/site/` via [.github/workflows/pages.yml](.github/workflows/pages.yml) on every push to `main`.
 
+### Install & Auto-Update Android APK with Obtainium
+
+1. Tap the **Install with Obtainium** button above (or add `https://github.com/maxfridbe/piper-lcars` in [Obtainium](https://github.com/ImranR98/Obtainium), APK filter: `arm64\.apk$`).
+2. Every push to `main` automatically publishes a `YY.MMDD.##` GitHub Release containing `lcars-tts-YY.MMDD.##-arm64.apk`, `lcars-say-YY.MMDD.##-linux-x86_64`, and `lcars-say-YY.MMDD.##-windows-x86_64.exe`.
+
 ### GitHub Actions CI/CD
 
-Pushing to `main`, opening a pull request, or manually dispatching `.github/workflows/build.yml` builds and uploads all three artifacts:
-- `lcars-say-linux-x86_64`
-- `lcars-say-windows-x86_64.exe`
-- `lcars-tts-android-arm64.apk`
+Pushing to `main` builds and publishes a `YY.MMDD.##` release (via [tools/version.sh](tools/version.sh)) with all three artifacts:
+- `lcars-say-YY.MMDD.##-linux-x86_64`
+- `lcars-say-YY.MMDD.##-windows-x86_64.exe`
+- `lcars-tts-YY.MMDD.##-arm64.apk`
 
-Pushing a version tag (e.g., `git tag v0.1.0 && git push --tags`) automatically publishes all three files to a GitHub Release.
+And deploys the LCARS WASM browser demo to [https://maxfridbe.github.io/piper-lcars/](https://maxfridbe.github.io/piper-lcars/) via [.github/workflows/pages.yml](.github/workflows/pages.yml).
 
 ## CLI Usage (`lcars-say`)
 
