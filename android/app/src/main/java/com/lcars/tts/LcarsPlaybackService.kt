@@ -18,11 +18,14 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.media.app.NotificationCompat.MediaStyle
 import java.io.File
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Foreground playback service providing an Android notification dropdown shade
- * with Play/Pause, Save, Share, and Stop controls while streaming LCARS speech.
+ * Foreground media service providing an Android notification dropdown shade
+ * with Play/Pause, Save, Share, and Stop controls plus fast pipelined synthesis
+ * so long documents begin speaking within ~1 second.
  */
 class LcarsPlaybackService : Service() {
     companion object {
@@ -35,11 +38,21 @@ class LcarsPlaybackService : Service() {
 
         const val EXTRA_TITLE = "title"
         const val EXTRA_TEXT = "text"
+        const val EXTRA_SPEED = "speed"
+        const val EXTRA_VOLUME = "volume"
+        const val EXTRA_PREPROCESS = "preprocess"
 
         private const val CHANNEL_ID = "lcars_playback"
         private const val NOTIFICATION_ID = 47634
         private const val DEFAULT_SPEED = 0.85f
         private const val DEFAULT_VOLUME = 1.2f
+        private const val FIRST_CHUNK_MAX_CHARS = 100
+        private const val NEXT_CHUNK_MAX_CHARS = 240
+    }
+
+    private sealed interface QueueItem {
+        data class Audio(val index: Int, val total: Int, val pcm: ByteArray) : QueueItem
+        data object EndOfStream : QueueItem
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -55,10 +68,22 @@ class LcarsPlaybackService : Service() {
     private var currentText: String = ""
 
     @Volatile
+    private var currentSpeed: Float = DEFAULT_SPEED
+
+    @Volatile
+    private var currentVolume: Float = DEFAULT_VOLUME
+
+    @Volatile
+    private var currentPreprocess: Boolean = true
+
+    @Volatile
     private var currentTrack: AudioTrack? = null
 
     @Volatile
-    private var workerThread: Thread? = null
+    private var synthThread: Thread? = null
+
+    @Volatile
+    private var audioThread: Thread? = null
 
     private val wavLock = Object()
     private val activeWavFile: File
@@ -74,22 +99,33 @@ class LcarsPlaybackService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
-                val title = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "LCARS Document"
+                val title = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "LCARS Voice"
                 val text = intent.getStringExtra(EXTRA_TEXT).orEmpty().trim()
+                val speed = intent.getFloatExtra(EXTRA_SPEED, DEFAULT_SPEED).coerceIn(0.4f, 1.8f)
+                val volume = intent.getFloatExtra(EXTRA_VOLUME, DEFAULT_VOLUME).coerceIn(0.1f, 2.5f)
+                val preprocess = intent.getBooleanExtra(EXTRA_PREPROCESS, true)
                 if (text.isNotEmpty()) {
-                    startPlayback(title, text)
+                    startPlayback(title, text, speed, volume, preprocess)
                 }
             }
             ACTION_TOGGLE_PAUSE -> togglePause()
             ACTION_REPLAY -> {
                 if (currentText.isNotEmpty()) {
-                    startPlayback(currentTitle, currentText)
+                    startPlayback(currentTitle, currentText, currentSpeed, currentVolume, currentPreprocess)
                 }
             }
             ACTION_SAVE -> saveCurrentWav()
             ACTION_SHARE -> shareCurrentWav()
             ACTION_STOP -> {
-                stopPlaybackWorker()
+                stopPlaybackWorkers()
+                PlaybackState.update {
+                    it.copy(
+                        status = "STOPPED",
+                        isActive = false,
+                        isPaused = false,
+                        isFinished = false,
+                    )
+                }
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
@@ -98,35 +134,95 @@ class LcarsPlaybackService : Service() {
     }
 
     override fun onDestroy() {
-        stopPlaybackWorker()
+        stopPlaybackWorkers()
         super.onDestroy()
     }
 
-    private fun startPlayback(title: String, text: String) {
-        stopPlaybackWorker()
+    private fun startPlayback(
+        title: String,
+        text: String,
+        speed: Float,
+        volume: Float,
+        preprocess: Boolean,
+    ) {
+        stopPlaybackWorkers()
         currentTitle = title
         currentText = text
+        currentSpeed = speed
+        currentVolume = volume
+        currentPreprocess = preprocess
         cancelled.set(false)
         paused.set(false)
         finished.set(false)
 
-        val notification = buildNotification("Synthesizing LCARS audio...")
+        val chunks = splitIntoFastChunks(text)
+        PlaybackState.update {
+            PlaybackState.Snapshot(
+                title = title,
+                status = "SYNTHESIZING 1/${chunks.size}...",
+                isActive = true,
+                isPaused = false,
+                isFinished = false,
+                chunkIndex = 0,
+                chunkTotal = chunks.size,
+                hasAudio = false,
+            )
+        }
+
+        val notification = buildNotification("Synthesizing 1/${chunks.size}...")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
 
-        val thread = Thread {
-            runStreamingSynthesis(title, text)
+        // Bounded queue pipelines chunk N+1 synthesis while chunk N is playing,
+        // giving ~1s time-to-first-audio and gapless continuous speech with low RAM.
+        val queue = ArrayBlockingQueue<QueueItem>(3)
+
+        val producer = Thread {
+            try {
+                LcarsEngine.nativeInit()
+                for ((idx, chunk) in chunks.withIndex()) {
+                    if (cancelled.get()) break
+                    val pcm = LcarsEngine.nativeSynthesizePcm16(chunk, speed, volume, preprocess)
+                    if (cancelled.get()) break
+                    if (pcm.isEmpty()) continue
+                    val item = QueueItem.Audio(idx + 1, chunks.size, pcm)
+                    while (!cancelled.get()) {
+                        if (queue.offer(item, 100, TimeUnit.MILLISECONDS)) break
+                    }
+                }
+            } catch (err: Throwable) {
+                if (!cancelled.get()) {
+                    val msg = "Error: ${err.message ?: "synthesis failed"}"
+                    updateNotification(msg)
+                    PlaybackState.update {
+                        it.copy(status = msg, isActive = false, isPaused = false)
+                    }
+                }
+            } finally {
+                while (!queue.offer(QueueItem.EndOfStream)) {
+                    queue.poll()
+                }
+            }
         }.apply {
-            name = "lcars-playback"
+            name = "lcars-synth"
             start()
         }
-        workerThread = thread
+
+        val consumer = Thread {
+            runAudioConsumer(title, queue)
+        }.apply {
+            name = "lcars-audio"
+            start()
+        }
+
+        synthThread = producer
+        audioThread = consumer
     }
 
-    private fun runStreamingSynthesis(title: String, text: String) {
+    private fun runAudioConsumer(title: String, queue: ArrayBlockingQueue<QueueItem>) {
         var track: AudioTrack? = null
         try {
             LcarsEngine.nativeInit()
@@ -145,7 +241,7 @@ class LcarsPlaybackService : Service() {
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .setContentType(AudioFormat.CONTENT_TYPE_SPEECH)
                         .build(),
                 )
                 .setAudioFormat(
@@ -161,41 +257,59 @@ class LcarsPlaybackService : Service() {
             currentTrack = track
             track.play()
 
-            val chunks = splitIntoChunks(text, maxChars = 320)
-            for ((index, chunk) in chunks.withIndex()) {
-                if (cancelled.get()) break
-                waitWhilePaused()
-                if (cancelled.get()) break
+            while (!cancelled.get()) {
+                val item = queue.poll(150, TimeUnit.MILLISECONDS) ?: continue
+                when (item) {
+                    QueueItem.EndOfStream -> break
+                    is QueueItem.Audio -> {
+                        synchronized(wavLock) {
+                            WavUtil.appendPcmAndPatchHeader(activeWavFile, item.pcm, sampleRate)
+                        }
+                        val status = "SPEAKING ${item.index}/${item.total}"
+                        updateNotification("$status · $title")
+                        PlaybackState.update {
+                            it.copy(
+                                status = status,
+                                chunkIndex = item.index,
+                                chunkTotal = item.total,
+                                hasAudio = true,
+                            )
+                        }
 
-                updateNotification("Speaking ${index + 1}/${chunks.size} · $title")
-                val pcm = LcarsEngine.nativeSynthesizePcm16(chunk, DEFAULT_SPEED, DEFAULT_VOLUME, true)
-                if (cancelled.get()) break
-                if (pcm.isEmpty()) continue
-
-                synchronized(wavLock) {
-                    WavUtil.appendPcmAndPatchHeader(activeWavFile, pcm, sampleRate)
-                }
-
-                // Stream PCM in small slices so Pause responds nearly instantaneously.
-                var offset = 0
-                val sliceSize = 4096
-                while (offset < pcm.size && !cancelled.get()) {
-                    waitWhilePaused()
-                    if (cancelled.get()) break
-                    val len = minOf(sliceSize, pcm.size - offset)
-                    val written = track.write(pcm, offset, len)
-                    if (written <= 0) break
-                    offset += written
+                        var offset = 0
+                        val sliceSize = 4096
+                        while (offset < item.pcm.size && !cancelled.get()) {
+                            waitWhilePaused()
+                            if (cancelled.get()) break
+                            val len = minOf(sliceSize, item.pcm.size - offset)
+                            val written = track.write(item.pcm, offset, len)
+                            if (written <= 0) break
+                            offset += written
+                        }
+                    }
                 }
             }
 
             if (!cancelled.get()) {
                 finished.set(true)
-                updateNotification("Playback complete · Tap Save or Share")
+                updateNotification("Complete · Tap Save or Share")
+                PlaybackState.update {
+                    it.copy(
+                        status = "COMPLETE",
+                        isActive = false,
+                        isPaused = false,
+                        isFinished = true,
+                        hasAudio = true,
+                    )
+                }
             }
         } catch (err: Throwable) {
             if (!cancelled.get()) {
-                updateNotification("Error: ${err.message ?: "synthesis failed"}")
+                val msg = "Audio error: ${err.message ?: "playback failed"}"
+                updateNotification(msg)
+                PlaybackState.update {
+                    it.copy(status = msg, isActive = false, isPaused = false)
+                }
             }
         } finally {
             try {
@@ -224,7 +338,7 @@ class LcarsPlaybackService : Service() {
     private fun togglePause() {
         if (finished.get()) {
             if (currentText.isNotEmpty()) {
-                startPlayback(currentTitle, currentText)
+                startPlayback(currentTitle, currentText, currentSpeed, currentVolume, currentPreprocess)
             }
             return
         }
@@ -234,16 +348,18 @@ class LcarsPlaybackService : Service() {
             if (nowPaused) {
                 currentTrack?.pause()
                 updateNotification("Paused · $currentTitle")
+                PlaybackState.update { it.copy(status = "PAUSED", isPaused = true) }
             } else {
                 currentTrack?.play()
                 synchronized(pauseLock) { pauseLock.notifyAll() }
                 updateNotification("Playing · $currentTitle")
+                PlaybackState.update { it.copy(status = "SPEAKING", isPaused = false) }
             }
         } catch (_: Throwable) {
         }
     }
 
-    private fun stopPlaybackWorker() {
+    private fun stopPlaybackWorkers() {
         cancelled.set(true)
         paused.set(false)
         synchronized(pauseLock) { pauseLock.notifyAll() }
@@ -253,8 +369,10 @@ class LcarsPlaybackService : Service() {
             currentTrack?.stop()
         } catch (_: Throwable) {
         }
-        workerThread?.interrupt()
-        workerThread = null
+        synthThread?.interrupt()
+        audioThread?.interrupt()
+        synthThread = null
+        audioThread = null
     }
 
     private fun saveCurrentWav() {
@@ -399,24 +517,58 @@ class LcarsPlaybackService : Service() {
         )
     }
 
-    /** Groups lines/sentences into ~320-char chunks so playback starts quickly without mid-sentence cuts. */
-    private fun splitIntoChunks(text: String, maxChars: Int): List<String> {
-        val rawSentences = text.split(Regex("(?<=[.!?])\\s+|\\n+"))
+    /**
+     * Splits text into sentence/clause chunks with a short first chunk (<= 100 chars)
+     * so audio begins almost immediately even on long PDFs or web articles.
+     */
+    private fun splitIntoFastChunks(text: String): List<String> {
+        val sentences = text
+            .split(Regex("(?<=[.!?])\\s+|\\n+"))
             .map { it.trim() }
             .filter { it.isNotEmpty() }
-        val out = mutableListOf<String>()
+            .flatMap { splitOverlongSentence(it, NEXT_CHUNK_MAX_CHARS) }
+
+        if (sentences.isEmpty()) return emptyList()
+
+        val chunks = mutableListOf<String>()
+        // Keep the very first chunk short so time-to-first-audio stays ~1 second.
+        val firstParts = splitOverlongSentence(sentences.first(), FIRST_CHUNK_MAX_CHARS)
+        chunks.add(firstParts.first())
+
+        val remaining = firstParts.drop(1) + sentences.drop(1)
         val cur = StringBuilder()
-        for (sentence in rawSentences) {
-            if (cur.isNotEmpty() && cur.length + 1 + sentence.length > maxChars) {
-                out.add(cur.toString())
+        for (part in remaining) {
+            if (cur.isNotEmpty() && cur.length + 1 + part.length > NEXT_CHUNK_MAX_CHARS) {
+                chunks.add(cur.toString())
                 cur.setLength(0)
             }
             if (cur.isNotEmpty()) cur.append(' ')
-            cur.append(sentence)
+            cur.append(part)
         }
         if (cur.isNotEmpty()) {
-            out.add(cur.toString())
+            chunks.add(cur.toString())
         }
+        return chunks
+    }
+
+    /** Breaks an unusually long sentence at clause punctuation or spaces without chopping words. */
+    private fun splitOverlongSentence(sentence: String, limit: Int): List<String> {
+        if (sentence.length <= limit) return listOf(sentence)
+        val out = mutableListOf<String>()
+        var rest = sentence.trim()
+        while (rest.length > limit) {
+            val window = rest.substring(0, limit)
+            val breakAt = listOf(',', ';', ':')
+                .map { window.lastIndexOf(it) }
+                .maxOrNull()
+                ?.takeIf { it >= limit / 3 }
+                ?.let { it + 1 }
+                ?: window.lastIndexOf(' ').takeIf { it > 0 }
+                ?: limit
+            out.add(rest.substring(0, breakAt).trim())
+            rest = rest.substring(breakAt).trim()
+        }
+        if (rest.isNotEmpty()) out.add(rest)
         return out
     }
 }

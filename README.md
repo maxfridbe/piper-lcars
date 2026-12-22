@@ -59,9 +59,10 @@ cd ..
 gradle assembleDebug
 ```
 
-After installing the APK (`adb install android/app/build/outputs/apk/debug/app-debug.apk`):
-- **System-wide TTS engine**: open **Android Settings → Accessibility / System → Text-to-speech output** and select **LCARS Voice**.
-- **Listen to documents (PDF / HTML / Markdown / TXT)**: tap **Open with** or **Share** on any `.pdf`, `.html`, `.md`, or `.txt` file (or shared text snippet) and choose **Listen with LCARS Voice**. HTML chrome (`<script>`, `<style>`, `<nav>`, etc.) and Markdown syntax are stripped automatically before synthesis.
+After installing the APK (`adb install lcars-tts-YY.MMDD.##-arm64.apk`):
+- **Type & Speak console**: open **LCARS Voice** directly to type or paste text, adjust speed/volume, and speak immediately on narrow phones, wide phones, or unfolded foldables (responsive 1-pane / 2-pane LCARS UI).
+- **System-wide TTS engine**: open **Android Settings → Accessibility / System → Text-to-speech output** (or tap **ANDROID TTS** in the app) and select **LCARS Voice**.
+- **Listen to documents (PDF / HTML / Markdown / TXT)**: tap **Open with** or **Share** on any `.pdf`, `.html`, `.md`, or `.txt` file (or shared text snippet) and choose **Listen with LCARS Voice**. HTML chrome (`<script>`, `<style>`, `<nav>`, etc.) and Markdown syntax are stripped automatically, and a short first chunk + pipelined producer/consumer synthesis starts audio in ~1 second even on long documents.
 - **Notification dropdown shade controls**: playback streams through a foreground media service with a persistent dropdown shade offering **Play / Pause**, **Save** (exports to `Music/LCARS/<title>.wav`), **Share** (shares the synthesized `.wav` via `FileProvider`), and **Stop**.
 
 ### GitHub Pages WASM Demo (`web/`)
@@ -137,7 +138,26 @@ lcars-say --collapse-complex-text -expandtext --dry-run \
 
 When both `--collapse-complex-text` and `--expand-text` are passed, complex machine tokens are collapsed first so GUIDs, hashes, and URLs are never partially expanded into digit strings.
 
-## Rust Library API
+## Using `piper-lcars` as a Rust Crate from GitHub
+
+Add `piper-lcars` directly from GitHub in your project's `Cargo.toml`:
+
+```toml
+[dependencies]
+# Track latest main:
+piper-lcars = { git = "https://github.com/maxfridbe/piper-lcars", branch = "main" }
+
+# Or pin to an immutable YY.MMDD.## release tag:
+# piper-lcars = { git = "https://github.com/maxfridbe/piper-lcars", tag = "26.1221.01" }
+```
+
+### What It Takes & What Gets Pulled In
+
+- **Rust toolchain**: Rust `1.87+` (Edition 2024).
+- **Zero native/system dependencies**: no C/C++ compiler, no `cmake`, no `espeak-ng`, no ONNX Runtime, no Python, and no network calls at runtime. Only **1 transitive Rust crate** (`miniz_oxide`) is pulled in, and the crate enforces `#![forbid(unsafe_code)]`.
+- **Self-contained voice assets**: `assets/voice.bin` (~27.5 MB) and `assets/cmudict.bin` (~728 KB) live directly in the Git repo and are embedded into your binary via `include_bytes!`. Cargo downloads ~28 MB once when fetching the git dependency, and your compiled executable needs **zero external model files** at runtime.
+- **Initialization & concurrency**: `Synthesizer::new()` decompresses the embedded voice and CMUdict once (~0.35 s, ~63 MiB resident weights). `Synthesizer` is `Send + Sync`, so create it once (e.g., in a `OnceLock` or `Arc<Synthesizer>`) and reuse it across requests/threads.
+- **CPU throughput tip**: Build with `RUSTFLAGS="-C target-cpu=native" cargo build --release` when targeting a known CPU (enables AVX2/FMA/AVX-512 or NEON auto-vectorization for 3–5× faster synthesis).
 
 ```rust
 use piper_lcars::{
