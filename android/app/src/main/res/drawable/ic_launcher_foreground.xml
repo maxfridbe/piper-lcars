@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Classic LCARS sweeping top-left elbow -->
+    <path
+        android:fillColor="#FFEB943A"
+        android:pathData="M 29,61 L 29,48 A 18,17 0 0,1 47,31 L 63,31 L 63,41 L 48,41 A 7,7 0 0,0 41,48 L 41,61 Z" />
+
+    <!-- Top-right LCARS pill cap -->
+    <path
+        android:fillColor="#FF8899FF"
+        android:pathData="M 66,31 L 75,31 A 5,5 0 0,1 75,41 L 66,41 Z" />
+
+    <!-- Bottom-left LCARS sidebar block -->
+    <path
+        android:fillColor="#FFBAA4E5"
+        android:pathData="M 29,64 L 41,64 L 41,76 L 35,76 A 6,6 0 0,1 29,70 Z" />
+
+    <!-- 5-bar LCARS voice waveform inside the frame -->
+    <path
+        android:fillColor="#FFFCC19F"
+        android:pathData="M 47,59.5 A 2.5,2.5 0 0,1 52,59.5 L 52,64.5 A 2.5,2.5 0 0,1 47,64.5 Z" />
+    <path
+        android:fillColor="#FFEA9C72"
+        android:pathData="M 54,53.5 A 2.5,2.5 0 0,1 59,53.5 L 59,70.5 A 2.5,2.5 0 0,1 54,70.5 Z" />
+    <path
+        android:fillColor="#FFEB943A"
+        android:pathData="M 61,49.5 A 2.5,2.5 0 0,1 66,49.5 L 66,74.5 A 2.5,2.5 0 0,1 61,74.5 Z" />
+    <path
+        android:fillColor="#FF8899FF"
+        android:pathData="M 68,54.5 A 2.5,2.5 0 0,1 73,54.5 L 73,69.5 A 2.5,2.5 0 0,1 68,69.5 Z" />
+    <path
+        android:fillColor="#FFBAA4E5"
+        android:pathData="M 75,60.5 A 2.5,2.5 0 0,1 80,60.5 L 80,63.5 A 2.5,2.5 0 0,1 75,63.5 Z" />
+</vector>

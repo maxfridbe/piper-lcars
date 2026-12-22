@@ -241,7 +241,7 @@ class LcarsPlaybackService : Service() {
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioFormat.CONTENT_TYPE_SPEECH)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build(),
                 )
                 .setAudioFormat(
@@ -492,7 +492,8 @@ class LcarsPlaybackService : Service() {
         ).build()
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_stat_lcars)
+            .setColor(0xFFEB943A.toInt())
             .setContentTitle(currentTitle)
             .setContentText(statusText)
             .setContentIntent(openIntent)
