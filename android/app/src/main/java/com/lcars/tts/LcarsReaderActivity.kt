@@ -14,6 +14,7 @@ import android.text.InputType
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -61,7 +62,7 @@ open class LcarsReaderActivity : Activity() {
     private lateinit var titleView: TextView
     private lateinit var statusPill: TextView
     private lateinit var textInput: EditText
-    private lateinit var playPauseBtn: Button
+    private lateinit var speakPauseBtn: Button
     private lateinit var speedLabel: TextView
     private lateinit var volumeLabel: TextView
     private lateinit var preprocessBtn: Button
@@ -70,6 +71,8 @@ open class LcarsReaderActivity : Activity() {
     private var speedValue: Float = 0.85f
     private var volumeValue: Float = 1.20f
     private var preprocessEnabled: Boolean = true
+    private var lastStartedText: String = ""
+    private var currentSnapshot: PlaybackState.Snapshot = PlaybackState.current
 
     private val stateListener: (PlaybackState.Snapshot) -> Unit = { snap ->
         applyPlaybackSnapshot(snap)
@@ -366,42 +369,43 @@ open class LcarsReaderActivity : Activity() {
             orientation = LinearLayout.VERTICAL
         }
 
-        // Primary Speak button (runs typed/edited text directly)
-        val speakBtn = makePillButton("ENGAGE · SPEAK TEXT", ORANGE, heightDp = 50) {
-            val phrase = textInput.text.toString().trim()
-            if (phrase.isNotEmpty()) {
-                val title = currentTitle.ifBlank { "LCARS Voice" }
-                startPlaybackService(title, phrase)
-            }
+        // Unified primary transport pill:
+        // Idle/Stopped/Finished -> "SPEAK" (tap to start from beginning -> becomes "PAUSE")
+        // Playing/Synthesizing  -> "PAUSE" (tap to pause; long-press to stop & reset to "SPEAK")
+        // Paused                -> "RESUME" (tap to resume; long-press to stop & reset to "SPEAK")
+        speakPauseBtn = makePillButton("SPEAK", ORANGE, heightDp = 52, textSp = 15f) {
+            onSpeakPauseTapped()
         }.apply {
+            isLongClickable = true
+            setOnLongClickListener { view ->
+                onSpeakPauseLongPressed(view)
+            }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(50),
+                dp(52),
+            ).apply {
+                bottomMargin = dp(4)
+            }
+        }
+        pane.addView(speakPauseBtn)
+
+        val transportHint = TextView(this).apply {
+            text = "TAP: SPEAK / PAUSE  ·  HOLD: STOP & RESET TO START"
+            setTextColor(ALMOND)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
                 bottomMargin = dp(10)
             }
         }
-        pane.addView(speakBtn)
+        pane.addView(transportHint)
 
-        // 2x2 balanced pill grid: never overflows or wraps awkwardly on narrow phones.
-        val row1 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(8) }
-        }
-        playPauseBtn = makePillButton("PAUSE", BUTTERSCOTCH) {
-            sendServiceAction(LcarsPlaybackService.ACTION_TOGGLE_PAUSE)
-        }
-        val stopBtn = makePillButton("STOP", RED) {
-            sendServiceAction(LcarsPlaybackService.ACTION_STOP)
-        }
-        row1.addView(playPauseBtn, equalWeightParams(endMarginDp = 8))
-        row1.addView(stopBtn, equalWeightParams())
-        pane.addView(row1)
-
-        val row2 = LinearLayout(this).apply {
+        // Balanced 2-button export row: Save WAV | Share WAV
+        val exportRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -414,9 +418,9 @@ open class LcarsReaderActivity : Activity() {
         val shareBtn = makePillButton("SHARE WAV", AFRICAN_VIOLET) {
             sendServiceAction(LcarsPlaybackService.ACTION_SHARE)
         }
-        row2.addView(saveBtn, equalWeightParams(endMarginDp = 8))
-        row2.addView(shareBtn, equalWeightParams())
-        pane.addView(row2)
+        exportRow.addView(saveBtn, equalWeightParams(endMarginDp = 8))
+        exportRow.addView(shareBtn, equalWeightParams())
+        pane.addView(exportRow)
 
         // Parameters card (Speed, Volume, Clean-text toggle, System TTS Settings)
         val paramCard = LinearLayout(this).apply {
@@ -564,7 +568,65 @@ open class LcarsReaderActivity : Activity() {
         }
     }
 
+    private fun onSpeakPauseTapped() {
+        val snap = currentSnapshot
+        val phrase = textInput.text.toString().trim()
+
+        if (snap.isActive) {
+            if (snap.isPaused && phrase.isNotEmpty() && lastStartedText.isNotEmpty() && phrase != lastStartedText) {
+                // User edited the text while paused: start speaking the updated text from the beginning.
+                startFromBeginning(phrase)
+            } else {
+                // Active (playing/synthesizing) -> pause; paused -> resume.
+                sendServiceAction(LcarsPlaybackService.ACTION_TOGGLE_PAUSE)
+            }
+            return
+        }
+
+        if (phrase.isNotEmpty()) {
+            startFromBeginning(phrase)
+        }
+    }
+
+    private fun onSpeakPauseLongPressed(view: View): Boolean {
+        val snap = currentSnapshot
+        if (!snap.isActive && !snap.isPaused) {
+            return false
+        }
+        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        lastStartedText = ""
+        currentSnapshot = currentSnapshot.copy(
+            status = "READY",
+            isActive = false,
+            isPaused = false,
+            isFinished = false,
+        )
+        speakPauseBtn.text = "SPEAK"
+        speakPauseBtn.background = roundedBg(ORANGE, 99)
+        statusPill.text = "READY"
+        statusPill.background = roundedBg(BLUEY, 99)
+        sendServiceAction(LcarsPlaybackService.ACTION_STOP)
+        return true
+    }
+
+    private fun startFromBeginning(phrase: String) {
+        lastStartedText = phrase
+        currentSnapshot = currentSnapshot.copy(
+            status = "STARTING...",
+            isActive = true,
+            isPaused = false,
+            isFinished = false,
+        )
+        speakPauseBtn.text = "PAUSE"
+        speakPauseBtn.background = roundedBg(BUTTERSCOTCH, 99)
+        statusPill.text = "STARTING..."
+        statusPill.background = roundedBg(ORANGE, 99)
+        val title = currentTitle.ifBlank { "LCARS Voice" }
+        startPlaybackService(title, phrase)
+    }
+
     private fun applyPlaybackSnapshot(snap: PlaybackState.Snapshot) {
+        currentSnapshot = snap
         statusPill.text = snap.status
         val pillColor = when {
             snap.status.startsWith("ERROR", ignoreCase = true) -> RED
@@ -574,11 +636,20 @@ open class LcarsReaderActivity : Activity() {
             else -> BLUEY
         }
         statusPill.background = roundedBg(pillColor, 99)
-        playPauseBtn.text = when {
-            snap.isFinished -> "REPLAY"
-            snap.isPaused -> "RESUME"
-            snap.isActive -> "PAUSE"
-            else -> "PLAY / PAUSE"
+
+        when {
+            snap.isActive && snap.isPaused -> {
+                speakPauseBtn.text = "RESUME"
+                speakPauseBtn.background = roundedBg(BARLEY, 99)
+            }
+            snap.isActive -> {
+                speakPauseBtn.text = "PAUSE"
+                speakPauseBtn.background = roundedBg(BUTTERSCOTCH, 99)
+            }
+            else -> {
+                speakPauseBtn.text = "SPEAK"
+                speakPauseBtn.background = roundedBg(ORANGE, 99)
+            }
         }
     }
 
@@ -645,7 +716,7 @@ open class LcarsReaderActivity : Activity() {
                     currentTitle = doc.title
                     titleView.text = currentTitle.uppercase()
                     textInput.setText(doc.text)
-                    startPlaybackService(doc.title, doc.text)
+                    startFromBeginning(doc.text)
                 }
             } catch (err: Throwable) {
                 runOnUiThread {

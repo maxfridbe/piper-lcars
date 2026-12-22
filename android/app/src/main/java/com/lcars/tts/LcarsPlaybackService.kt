@@ -120,7 +120,7 @@ class LcarsPlaybackService : Service() {
                 stopPlaybackWorkers()
                 PlaybackState.update {
                     it.copy(
-                        status = "STOPPED",
+                        status = "READY",
                         isActive = false,
                         isPaused = false,
                         isFinished = false,
@@ -255,7 +255,9 @@ class LcarsPlaybackService : Service() {
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
             currentTrack = track
-            track.play()
+            if (!paused.get()) {
+                track.play()
+            }
 
             while (!cancelled.get()) {
                 val item = queue.poll(150, TimeUnit.MILLISECONDS) ?: continue
@@ -265,6 +267,8 @@ class LcarsPlaybackService : Service() {
                         synchronized(wavLock) {
                             WavUtil.appendPcmAndPatchHeader(activeWavFile, item.pcm, sampleRate)
                         }
+                        waitWhilePaused()
+                        if (cancelled.get()) break
                         val status = "SPEAKING ${item.index}/${item.total}"
                         updateNotification("$status · $title")
                         PlaybackState.update {
