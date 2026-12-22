@@ -5,13 +5,17 @@ import android.speech.tts.SynthesisCallback
 import android.speech.tts.SynthesisRequest
 import android.speech.tts.TextToSpeech
 import android.speech.tts.TextToSpeechService
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Android system-wide Text-to-Speech service backed by the embedded LCARS Piper voice.
+ *
+ * Uses per-request generation tokens, serialized synthesis, and fast-start chunking so
+ * rapid system messages never overlap and long utterances begin speaking in ~1 second.
  */
 class LcarsTtsService : TextToSpeechService() {
-    private val stopped = AtomicBoolean(false)
+    private val requestGen = AtomicLong(0)
+    private val synthLock = Object()
 
     override fun onCreate() {
         super.onCreate()
@@ -40,41 +44,57 @@ class LcarsTtsService : TextToSpeechService() {
     }
 
     override fun onStop() {
-        stopped.set(true)
+        requestGen.incrementAndGet()
     }
 
     override fun onSynthesizeText(request: SynthesisRequest?, callback: SynthesisCallback?) {
         if (request == null || callback == null) {
             return
         }
-        stopped.set(false)
+        val myGen = requestGen.incrementAndGet()
 
-        val text = request.charSequenceText?.toString()?.trim().orEmpty()
-        val sampleRate = LcarsEngine.nativeSampleRate()
-        if (callback.start(sampleRate, AudioFormat.ENCODING_PCM_16BIT, 1) != TextToSpeech.SUCCESS) {
-            return
-        }
-        if (text.isEmpty()) {
-            callback.done()
-            return
-        }
-
-        // Map Android's 100-based speech rate onto the 0.85 LCARS baseline speed.
-        val ratePct = request.speechRate.coerceIn(25, 300)
-        val speed = (ratePct / 100.0f) * 0.85f
-        val pcm = LcarsEngine.nativeSynthesizePcm16(text, speed, 1.2f, true)
-
-        val maxChunk = callback.maxBufferSize.coerceAtLeast(1024)
-        var offset = 0
-        while (offset < pcm.size && !stopped.get()) {
-            val len = minOf(maxChunk, pcm.size - offset)
-            if (callback.audioAvailable(pcm, offset, len) != TextToSpeech.SUCCESS) {
+        synchronized(synthLock) {
+            if (requestGen.get() != myGen) {
                 return
             }
-            offset += len
-        }
-        if (!stopped.get()) {
-            callback.done()
+
+            val text = request.charSequenceText?.toString()?.trim().orEmpty()
+            val sampleRate = LcarsEngine.nativeSampleRate()
+            if (callback.start(sampleRate, AudioFormat.ENCODING_PCM_16BIT, 1) != TextToSpeech.SUCCESS) {
+                return
+            }
+            if (text.isEmpty()) {
+                callback.done()
+                return
+            }
+
+            // Map Android's 100-based speech rate onto the 0.85 LCARS baseline speed.
+            val ratePct = request.speechRate.coerceIn(25, 300)
+            val speed = (ratePct / 100.0f) * 0.85f
+            val chunks = TextChunker.splitIntoFastChunks(text)
+            val maxChunk = callback.maxBufferSize.coerceAtLeast(1024)
+
+            for (chunk in chunks) {
+                if (requestGen.get() != myGen) {
+                    return
+                }
+                val pcm = LcarsEngine.nativeSynthesizePcm16(chunk, speed, 1.2f, true)
+                if (requestGen.get() != myGen) {
+                    return
+                }
+                var offset = 0
+                while (offset < pcm.size && requestGen.get() == myGen) {
+                    val len = minOf(maxChunk, pcm.size - offset)
+                    if (callback.audioAvailable(pcm, offset, len) != TextToSpeech.SUCCESS) {
+                        return
+                    }
+                    offset += len
+                }
+            }
+
+            if (requestGen.get() == myGen) {
+                callback.done()
+            }
         }
     }
 }

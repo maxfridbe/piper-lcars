@@ -11,12 +11,14 @@ import java.util.concurrent.CopyOnWriteArrayList
 object PlaybackState {
     data class Snapshot(
         val title: String = "LCARS VOCAL CONSOLE",
+        val activeText: String = "",
         val status: String = "READY",
         val isActive: Boolean = false,
         val isPaused: Boolean = false,
         val isFinished: Boolean = false,
         val chunkIndex: Int = 0,
         val chunkTotal: Int = 0,
+        val queuedCount: Int = 0,
         val hasAudio: Boolean = false,
     )
 

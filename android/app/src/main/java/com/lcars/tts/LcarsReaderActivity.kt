@@ -72,6 +72,7 @@ open class LcarsReaderActivity : Activity() {
     private var volumeValue: Float = 1.20f
     private var preprocessEnabled: Boolean = true
     private var lastStartedText: String = ""
+    private var lastSyncedActiveText: String = ""
     private var currentSnapshot: PlaybackState.Snapshot = PlaybackState.current
 
     private val stateListener: (PlaybackState.Snapshot) -> Unit = { snap ->
@@ -595,6 +596,7 @@ open class LcarsReaderActivity : Activity() {
         }
         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         lastStartedText = ""
+        lastSyncedActiveText = ""
         currentSnapshot = currentSnapshot.copy(
             status = "READY",
             isActive = false,
@@ -627,7 +629,11 @@ open class LcarsReaderActivity : Activity() {
 
     private fun applyPlaybackSnapshot(snap: PlaybackState.Snapshot) {
         currentSnapshot = snap
-        statusPill.text = snap.status
+        statusPill.text = if (snap.queuedCount > 0) {
+            "${snap.status} (+${snap.queuedCount})"
+        } else {
+            snap.status
+        }
         val pillColor = when {
             snap.status.startsWith("ERROR", ignoreCase = true) -> RED
             snap.isPaused -> BARLEY
@@ -636,6 +642,17 @@ open class LcarsReaderActivity : Activity() {
             else -> BLUEY
         }
         statusPill.background = roundedBg(pillColor, 99)
+
+        // When the service advances to the next queued message, sync the title and text buffer.
+        if (snap.isActive && snap.activeText.isNotBlank() && snap.activeText != lastSyncedActiveText) {
+            lastSyncedActiveText = snap.activeText
+            lastStartedText = snap.activeText
+            currentTitle = snap.title
+            titleView.text = snap.title.uppercase()
+            if (textInput.text.toString() != snap.activeText) {
+                textInput.setText(snap.activeText)
+            }
+        }
 
         when {
             snap.isActive && snap.isPaused -> {
@@ -693,8 +710,10 @@ open class LcarsReaderActivity : Activity() {
             return
         }
 
-        statusPill.text = "EXTRACTING..."
-        statusPill.background = roundedBg(BARLEY, 99)
+        if (!PlaybackState.current.isActive) {
+            statusPill.text = "EXTRACTING..."
+            statusPill.background = roundedBg(BARLEY, 99)
+        }
 
         thread(name = "lcars-extract") {
             try {
@@ -713,10 +732,16 @@ open class LcarsReaderActivity : Activity() {
                 }
 
                 runOnUiThread {
-                    currentTitle = doc.title
-                    titleView.text = currentTitle.uppercase()
-                    textInput.setText(doc.text)
-                    startFromBeginning(doc.text)
+                    if (PlaybackState.current.isActive) {
+                        // Queue behind the currently playing message without interrupting or clobbering it.
+                        startPlaybackService(doc.title, doc.text, enqueue = true)
+                    } else {
+                        currentTitle = doc.title
+                        titleView.text = currentTitle.uppercase()
+                        textInput.setText(doc.text)
+                        lastSyncedActiveText = doc.text
+                        startFromBeginning(doc.text)
+                    }
                 }
             } catch (err: Throwable) {
                 runOnUiThread {
@@ -728,7 +753,7 @@ open class LcarsReaderActivity : Activity() {
         }
     }
 
-    private fun startPlaybackService(title: String, text: String) {
+    private fun startPlaybackService(title: String, text: String, enqueue: Boolean = false) {
         val startIntent = Intent(this, LcarsPlaybackService::class.java).apply {
             action = LcarsPlaybackService.ACTION_START
             putExtra(LcarsPlaybackService.EXTRA_TITLE, title)
@@ -736,6 +761,7 @@ open class LcarsReaderActivity : Activity() {
             putExtra(LcarsPlaybackService.EXTRA_SPEED, speedValue)
             putExtra(LcarsPlaybackService.EXTRA_VOLUME, volumeValue)
             putExtra(LcarsPlaybackService.EXTRA_PREPROCESS, preprocessEnabled)
+            putExtra(LcarsPlaybackService.EXTRA_ENQUEUE, enqueue)
         }
         ContextCompat.startForegroundService(this, startIntent)
     }

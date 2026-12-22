@@ -8,7 +8,9 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
 import android.os.Handler
@@ -21,11 +23,13 @@ import java.io.File
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Foreground media service providing an Android notification dropdown shade
- * with Play/Pause, Save, Share, and Stop controls plus fast pipelined synthesis
- * so long documents begin speaking within ~1 second.
+ * with Play/Pause, Save, Share, and Stop controls, fast pipelined synthesis,
+ * strict per-session cancellation (zero audio overlap), AudioFocus integration,
+ * and automatic FIFO queueing when new messages arrive during playback.
  */
 class LcarsPlaybackService : Service() {
     companion object {
@@ -41,56 +45,107 @@ class LcarsPlaybackService : Service() {
         const val EXTRA_SPEED = "speed"
         const val EXTRA_VOLUME = "volume"
         const val EXTRA_PREPROCESS = "preprocess"
+        const val EXTRA_ENQUEUE = "enqueue"
 
         private const val CHANNEL_ID = "lcars_playback"
         private const val NOTIFICATION_ID = 47634
         private const val DEFAULT_SPEED = 0.85f
         private const val DEFAULT_VOLUME = 1.2f
-        private const val FIRST_CHUNK_MAX_CHARS = 100
-        private const val NEXT_CHUNK_MAX_CHARS = 240
     }
+
+    private data class PlaybackRequest(
+        val title: String,
+        val text: String,
+        val speed: Float,
+        val volume: Float,
+        val preprocess: Boolean,
+    )
 
     private sealed interface QueueItem {
         data class Audio(val index: Int, val total: Int, val pcm: ByteArray) : QueueItem
         data object EndOfStream : QueueItem
     }
 
+    private class ActiveSession(
+        val id: Long,
+        val request: PlaybackRequest,
+    ) {
+        val cancelled = AtomicBoolean(false)
+
+        @Volatile
+        var track: AudioTrack? = null
+
+        @Volatile
+        var synthThread: Thread? = null
+
+        @Volatile
+        var audioThread: Thread? = null
+
+        fun cancel(pauseLock: Object) {
+            cancelled.set(true)
+            synchronized(pauseLock) { pauseLock.notifyAll() }
+            try {
+                track?.pause()
+                track?.flush()
+                track?.stop()
+            } catch (_: Throwable) {
+            }
+            synthThread?.interrupt()
+            audioThread?.interrupt()
+        }
+    }
+
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val sessionLock = Object()
+    private val audioDeviceLock = Object()
     private val pauseLock = Object()
-    private val cancelled = AtomicBoolean(false)
+    private val wavLock = Object()
+
+    private val sessionGen = AtomicLong(0)
     private val paused = AtomicBoolean(false)
+    private val pausedByFocusLoss = AtomicBoolean(false)
     private val finished = AtomicBoolean(false)
 
-    @Volatile
-    private var currentTitle: String = "LCARS Voice"
+    private val pendingQueue = ArrayDeque<PlaybackRequest>()
 
     @Volatile
-    private var currentText: String = ""
+    private var activeSession: ActiveSession? = null
 
     @Volatile
-    private var currentSpeed: Float = DEFAULT_SPEED
+    private var lastRequest: PlaybackRequest? = null
 
-    @Volatile
-    private var currentVolume: Float = DEFAULT_VOLUME
+    private var audioManager: AudioManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
 
-    @Volatile
-    private var currentPreprocess: Boolean = true
-
-    @Volatile
-    private var currentTrack: AudioTrack? = null
-
-    @Volatile
-    private var synthThread: Thread? = null
-
-    @Volatile
-    private var audioThread: Thread? = null
-
-    private val wavLock = Object()
     private val activeWavFile: File
         get() = File(cacheDir, "active_lcars_playback.wav")
 
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                if (activeSession != null && !finished.get() && !paused.get()) {
+                    pausedByFocusLoss.set(true)
+                    setPausedInternal(true)
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (pausedByFocusLoss.compareAndSet(true, false) && activeSession != null && !finished.get()) {
+                    setPausedInternal(false)
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                pausedByFocusLoss.set(false)
+                if (activeSession != null && !finished.get() && !paused.get()) {
+                    setPausedInternal(true)
+                }
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
+        audioManager = getSystemService(AudioManager::class.java)
         ensureChannel()
     }
 
@@ -104,28 +159,25 @@ class LcarsPlaybackService : Service() {
                 val speed = intent.getFloatExtra(EXTRA_SPEED, DEFAULT_SPEED).coerceIn(0.4f, 1.8f)
                 val volume = intent.getFloatExtra(EXTRA_VOLUME, DEFAULT_VOLUME).coerceIn(0.1f, 2.5f)
                 val preprocess = intent.getBooleanExtra(EXTRA_PREPROCESS, true)
+                val enqueue = intent.getBooleanExtra(EXTRA_ENQUEUE, false)
                 if (text.isNotEmpty()) {
-                    startPlayback(title, text, speed, volume, preprocess)
+                    handleStartRequest(
+                        PlaybackRequest(title, text, speed, volume, preprocess),
+                        enqueue,
+                    )
                 }
             }
             ACTION_TOGGLE_PAUSE -> togglePause()
             ACTION_REPLAY -> {
-                if (currentText.isNotEmpty()) {
-                    startPlayback(currentTitle, currentText, currentSpeed, currentVolume, currentPreprocess)
+                val req = lastRequest
+                if (req != null) {
+                    handleStartRequest(req, enqueue = false)
                 }
             }
             ACTION_SAVE -> saveCurrentWav()
             ACTION_SHARE -> shareCurrentWav()
             ACTION_STOP -> {
-                stopPlaybackWorkers()
-                PlaybackState.update {
-                    it.copy(
-                        status = "READY",
-                        isActive = false,
-                        isPaused = false,
-                        isFinished = false,
-                    )
-                }
+                stopAllAndReset()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
@@ -134,42 +186,58 @@ class LcarsPlaybackService : Service() {
     }
 
     override fun onDestroy() {
-        stopPlaybackWorkers()
+        stopAllAndReset()
         super.onDestroy()
     }
 
-    private fun startPlayback(
-        title: String,
-        text: String,
-        speed: Float,
-        volume: Float,
-        preprocess: Boolean,
-    ) {
-        stopPlaybackWorkers()
-        currentTitle = title
-        currentText = text
-        currentSpeed = speed
-        currentVolume = volume
-        currentPreprocess = preprocess
-        cancelled.set(false)
+    private fun handleStartRequest(request: PlaybackRequest, enqueue: Boolean) {
+        synchronized(sessionLock) {
+            val running = activeSession
+            if (enqueue && running != null && !running.cancelled.get() && !finished.get()) {
+                pendingQueue.addLast(request)
+                val qSize = pendingQueue.size
+                PlaybackState.update { it.copy(queuedCount = qSize) }
+                updateNotification(formatNotificationStatus(PlaybackState.current.status, running.request.title, qSize))
+                showToast("Queued (#$qSize): ${request.title}")
+                return
+            }
+
+            if (!enqueue) {
+                pendingQueue.clear()
+            }
+            running?.cancel(pauseLock)
+            launchSessionLocked(request)
+        }
+    }
+
+    private fun launchSessionLocked(request: PlaybackRequest) {
+        val session = ActiveSession(sessionGen.incrementAndGet(), request)
+        activeSession = session
+        lastRequest = request
         paused.set(false)
+        pausedByFocusLoss.set(false)
         finished.set(false)
 
-        val chunks = splitIntoFastChunks(text)
+        val chunks = TextChunker.splitIntoFastChunks(request.text)
+        val qSize = pendingQueue.size
+        val initStatus = "SYNTHESIZING 1/${chunks.size}..."
+
         PlaybackState.update {
             PlaybackState.Snapshot(
-                title = title,
-                status = "SYNTHESIZING 1/${chunks.size}...",
+                title = request.title,
+                activeText = request.text,
+                status = initStatus,
                 isActive = true,
                 isPaused = false,
                 isFinished = false,
                 chunkIndex = 0,
                 chunkTotal = chunks.size,
+                queuedCount = qSize,
                 hasAudio = false,
             )
         }
 
-        val notification = buildNotification("Synthesizing 1/${chunks.size}...")
+        val notification = buildNotification(formatNotificationStatus(initStatus, request.title, qSize))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         } else {
@@ -184,17 +252,22 @@ class LcarsPlaybackService : Service() {
             try {
                 LcarsEngine.nativeInit()
                 for ((idx, chunk) in chunks.withIndex()) {
-                    if (cancelled.get()) break
-                    val pcm = LcarsEngine.nativeSynthesizePcm16(chunk, speed, volume, preprocess)
-                    if (cancelled.get()) break
+                    if (session.cancelled.get()) break
+                    val pcm = LcarsEngine.nativeSynthesizePcm16(
+                        chunk,
+                        request.speed,
+                        request.volume,
+                        request.preprocess,
+                    )
+                    if (session.cancelled.get()) break
                     if (pcm.isEmpty()) continue
                     val item = QueueItem.Audio(idx + 1, chunks.size, pcm)
-                    while (!cancelled.get()) {
+                    while (!session.cancelled.get()) {
                         if (queue.offer(item, 100, TimeUnit.MILLISECONDS)) break
                     }
                 }
             } catch (err: Throwable) {
-                if (!cancelled.get()) {
+                if (!session.cancelled.get()) {
                     val msg = "Error: ${err.message ?: "synthesis failed"}"
                     updateNotification(msg)
                     PlaybackState.update {
@@ -207,95 +280,144 @@ class LcarsPlaybackService : Service() {
                 }
             }
         }.apply {
-            name = "lcars-synth"
+            name = "lcars-synth-${session.id}"
             start()
         }
 
         val consumer = Thread {
-            runAudioConsumer(title, queue)
+            runAudioConsumer(session, queue)
         }.apply {
-            name = "lcars-audio"
+            name = "lcars-audio-${session.id}"
             start()
         }
 
-        synthThread = producer
-        audioThread = consumer
+        session.synthThread = producer
+        session.audioThread = consumer
     }
 
-    private fun runAudioConsumer(title: String, queue: ArrayBlockingQueue<QueueItem>) {
-        var track: AudioTrack? = null
-        try {
-            LcarsEngine.nativeInit()
-            val sampleRate = LcarsEngine.nativeSampleRate()
-            synchronized(wavLock) {
-                WavUtil.createEmptyWav(activeWavFile, sampleRate)
-            }
+    private fun runAudioConsumer(session: ActiveSession, queue: ArrayBlockingQueue<QueueItem>) {
+        // Strictly serialize AudioTrack ownership so two sessions can NEVER play over each other.
+        synchronized(audioDeviceLock) {
+            if (session.cancelled.get()) return
+            var track: AudioTrack? = null
+            try {
+                LcarsEngine.nativeInit()
+                val sampleRate = LcarsEngine.nativeSampleRate()
+                synchronized(wavLock) {
+                    WavUtil.createEmptyWav(activeWavFile, sampleRate)
+                }
 
-            val minBuf = AudioTrack.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-            ).coerceAtLeast(8192)
+                val minBuf = AudioTrack.getMinBufferSize(
+                    sampleRate,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                ).coerceAtLeast(8192)
 
-            track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build(),
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build(),
-                )
-                .setBufferSizeInBytes(minBuf * 2)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
-            currentTrack = track
-            if (!paused.get()) {
-                track.play()
-            }
+                requestAudioFocus()
 
-            while (!cancelled.get()) {
-                val item = queue.poll(150, TimeUnit.MILLISECONDS) ?: continue
-                when (item) {
-                    QueueItem.EndOfStream -> break
-                    is QueueItem.Audio -> {
-                        synchronized(wavLock) {
-                            WavUtil.appendPcmAndPatchHeader(activeWavFile, item.pcm, sampleRate)
-                        }
-                        waitWhilePaused()
-                        if (cancelled.get()) break
-                        val status = "SPEAKING ${item.index}/${item.total}"
-                        updateNotification("$status · $title")
-                        PlaybackState.update {
-                            it.copy(
-                                status = status,
-                                chunkIndex = item.index,
-                                chunkTotal = item.total,
-                                hasAudio = true,
-                            )
-                        }
+                track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build(),
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build(),
+                    )
+                    .setBufferSizeInBytes(minBuf * 2)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+                session.track = track
+                if (!paused.get() && !session.cancelled.get()) {
+                    track.play()
+                }
 
-                        var offset = 0
-                        val sliceSize = 4096
-                        while (offset < item.pcm.size && !cancelled.get()) {
-                            waitWhilePaused()
-                            if (cancelled.get()) break
-                            val len = minOf(sliceSize, item.pcm.size - offset)
-                            val written = track.write(item.pcm, offset, len)
-                            if (written <= 0) break
-                            offset += written
+                while (!session.cancelled.get()) {
+                    val item = try {
+                        queue.poll(150, TimeUnit.MILLISECONDS)
+                    } catch (_: InterruptedException) {
+                        if (session.cancelled.get()) break else continue
+                    } ?: continue
+
+                    when (item) {
+                        QueueItem.EndOfStream -> break
+                        is QueueItem.Audio -> {
+                            synchronized(wavLock) {
+                                WavUtil.appendPcmAndPatchHeader(activeWavFile, item.pcm, sampleRate)
+                            }
+                            waitWhilePaused(session)
+                            if (session.cancelled.get()) break
+
+                            val qSize = synchronized(sessionLock) { pendingQueue.size }
+                            val status = "SPEAKING ${item.index}/${item.total}"
+                            updateNotification(formatNotificationStatus(status, session.request.title, qSize))
+                            PlaybackState.update {
+                                it.copy(
+                                    status = status,
+                                    chunkIndex = item.index,
+                                    chunkTotal = item.total,
+                                    queuedCount = qSize,
+                                    hasAudio = true,
+                                )
+                            }
+
+                            var offset = 0
+                            val sliceSize = 4096
+                            while (offset < item.pcm.size && !session.cancelled.get()) {
+                                waitWhilePaused(session)
+                                if (session.cancelled.get()) break
+                                val len = minOf(sliceSize, item.pcm.size - offset)
+                                val written = track.write(item.pcm, offset, len)
+                                if (written <= 0) break
+                                offset += written
+                            }
                         }
                     }
                 }
+            } catch (err: Throwable) {
+                if (!session.cancelled.get()) {
+                    val msg = "Audio error: ${err.message ?: "playback failed"}"
+                    updateNotification(msg)
+                    PlaybackState.update {
+                        it.copy(status = msg, isActive = false, isPaused = false)
+                    }
+                }
+            } finally {
+                try {
+                    track?.stop()
+                    track?.release()
+                } catch (_: Throwable) {
+                }
+                if (session.track === track) {
+                    session.track = null
+                }
             }
+        }
 
-            if (!cancelled.get()) {
+        // Advance to next queued message (if any) outside audioDeviceLock so the new
+        // consumer can immediately acquire AudioTrack cleanly.
+        if (!session.cancelled.get()) {
+            onSessionCompleted(session)
+        }
+    }
+
+    private fun onSessionCompleted(session: ActiveSession) {
+        synchronized(sessionLock) {
+            if (activeSession !== session || session.cancelled.get()) {
+                return
+            }
+            val next = pendingQueue.removeFirstOrNull()
+            if (next != null) {
+                launchSessionLocked(next)
+            } else {
+                activeSession = null
                 finished.set(true)
+                abandonAudioFocus()
                 updateNotification("Complete · Tap Save or Share")
                 PlaybackState.update {
                     it.copy(
@@ -303,37 +425,21 @@ class LcarsPlaybackService : Service() {
                         isActive = false,
                         isPaused = false,
                         isFinished = true,
+                        queuedCount = 0,
                         hasAudio = true,
                     )
                 }
             }
-        } catch (err: Throwable) {
-            if (!cancelled.get()) {
-                val msg = "Audio error: ${err.message ?: "playback failed"}"
-                updateNotification(msg)
-                PlaybackState.update {
-                    it.copy(status = msg, isActive = false, isPaused = false)
-                }
-            }
-        } finally {
-            try {
-                track?.stop()
-                track?.release()
-            } catch (_: Throwable) {
-            }
-            if (currentTrack === track) {
-                currentTrack = null
-            }
         }
     }
 
-    private fun waitWhilePaused() {
+    private fun waitWhilePaused(session: ActiveSession) {
         synchronized(pauseLock) {
-            while (paused.get() && !cancelled.get()) {
+            while (paused.get() && !session.cancelled.get()) {
                 try {
                     pauseLock.wait()
                 } catch (_: InterruptedException) {
-                    return
+                    if (session.cancelled.get()) return
                 }
             }
         }
@@ -341,53 +447,94 @@ class LcarsPlaybackService : Service() {
 
     private fun togglePause() {
         if (finished.get()) {
-            if (currentText.isNotEmpty()) {
-                startPlayback(currentTitle, currentText, currentSpeed, currentVolume, currentPreprocess)
+            val req = lastRequest
+            if (req != null) {
+                handleStartRequest(req, enqueue = false)
             }
             return
         }
-        val nowPaused = !paused.get()
+        pausedByFocusLoss.set(false)
+        setPausedInternal(!paused.get())
+    }
+
+    private fun setPausedInternal(nowPaused: Boolean) {
+        val session = activeSession ?: return
         paused.set(nowPaused)
+        val qSize = synchronized(sessionLock) { pendingQueue.size }
         try {
             if (nowPaused) {
-                currentTrack?.pause()
-                updateNotification("Paused · $currentTitle")
-                PlaybackState.update { it.copy(status = "PAUSED", isPaused = true) }
+                session.track?.pause()
+                updateNotification(formatNotificationStatus("Paused", session.request.title, qSize))
+                PlaybackState.update { it.copy(status = "PAUSED", isPaused = true, queuedCount = qSize) }
             } else {
-                currentTrack?.play()
+                requestAudioFocus()
+                session.track?.play()
                 synchronized(pauseLock) { pauseLock.notifyAll() }
-                updateNotification("Playing · $currentTitle")
-                PlaybackState.update { it.copy(status = "SPEAKING", isPaused = false) }
+                updateNotification(formatNotificationStatus("Playing", session.request.title, qSize))
+                PlaybackState.update { it.copy(status = "SPEAKING", isPaused = false, queuedCount = qSize) }
             }
         } catch (_: Throwable) {
         }
     }
 
-    private fun stopPlaybackWorkers() {
-        cancelled.set(true)
-        paused.set(false)
-        synchronized(pauseLock) { pauseLock.notifyAll() }
-        try {
-            currentTrack?.pause()
-            currentTrack?.flush()
-            currentTrack?.stop()
-        } catch (_: Throwable) {
+    private fun stopAllAndReset() {
+        synchronized(sessionLock) {
+            pendingQueue.clear()
+            activeSession?.cancel(pauseLock)
+            activeSession = null
         }
-        synthThread?.interrupt()
-        audioThread?.interrupt()
-        synthThread = null
-        audioThread = null
+        paused.set(false)
+        pausedByFocusLoss.set(false)
+        finished.set(false)
+        synchronized(pauseLock) { pauseLock.notifyAll() }
+        abandonAudioFocus()
+        PlaybackState.update {
+            it.copy(
+                status = "READY",
+                isActive = false,
+                isPaused = false,
+                isFinished = false,
+                queuedCount = 0,
+            )
+        }
+    }
+
+    private fun requestAudioFocus() {
+        val am = audioManager ?: return
+        if (audioFocusRequest == null) {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(attrs)
+                .setAcceptsDelayedFocusGain(false)
+                .setOnAudioFocusChangeListener(audioFocusListener)
+                .build()
+        }
+        audioFocusRequest?.let { am.requestAudioFocus(it) }
+    }
+
+    private fun abandonAudioFocus() {
+        val am = audioManager ?: return
+        audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+    }
+
+    private fun formatNotificationStatus(status: String, title: String, queuedCount: Int): String {
+        val qSuffix = if (queuedCount > 0) " (+$queuedCount queued)" else ""
+        return "$status · $title$qSuffix"
     }
 
     private fun saveCurrentWav() {
         Thread {
             try {
                 val wav = activeWavFile
+                val title = lastRequest?.title ?: "LCARS Voice"
                 val savedPath = synchronized(wavLock) {
                     if (!wav.exists() || wav.length() <= WavUtil.HEADER_BYTES) {
                         throw IllegalStateException("Audio not ready yet")
                     }
-                    WavUtil.saveToMusic(this, wav, currentTitle)
+                    WavUtil.saveToMusic(this, wav, title)
                 }
                 showToast("Saved to $savedPath")
             } catch (err: Throwable) {
@@ -400,16 +547,17 @@ class LcarsPlaybackService : Service() {
         Thread {
             try {
                 val wav = activeWavFile
+                val title = lastRequest?.title ?: "LCARS Voice"
                 val uri = synchronized(wavLock) {
                     if (!wav.exists() || wav.length() <= WavUtil.HEADER_BYTES) {
                         throw IllegalStateException("Audio not ready yet")
                     }
-                    WavUtil.prepareShareUri(this, wav, currentTitle)
+                    WavUtil.prepareShareUri(this, wav, title)
                 }
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "audio/wav"
                     putExtra(Intent.EXTRA_STREAM, uri)
-                    putExtra(Intent.EXTRA_SUBJECT, currentTitle)
+                    putExtra(Intent.EXTRA_SUBJECT, title)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
@@ -448,6 +596,7 @@ class LcarsPlaybackService : Service() {
     }
 
     private fun buildNotification(statusText: String): Notification {
+        val title = activeSession?.request?.title ?: lastRequest?.title ?: "LCARS Voice"
         val openIntent = PendingIntent.getActivity(
             this,
             0,
@@ -498,7 +647,7 @@ class LcarsPlaybackService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_lcars)
             .setColor(0xFFEB943A.toInt())
-            .setContentTitle(currentTitle)
+            .setContentTitle(title)
             .setContentText(statusText)
             .setContentIntent(openIntent)
             .setOngoing(!finished.get())
@@ -520,60 +669,5 @@ class LcarsPlaybackService : Service() {
             intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-    }
-
-    /**
-     * Splits text into sentence/clause chunks with a short first chunk (<= 100 chars)
-     * so audio begins almost immediately even on long PDFs or web articles.
-     */
-    private fun splitIntoFastChunks(text: String): List<String> {
-        val sentences = text
-            .split(Regex("(?<=[.!?])\\s+|\\n+"))
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .flatMap { splitOverlongSentence(it, NEXT_CHUNK_MAX_CHARS) }
-
-        if (sentences.isEmpty()) return emptyList()
-
-        val chunks = mutableListOf<String>()
-        // Keep the very first chunk short so time-to-first-audio stays ~1 second.
-        val firstParts = splitOverlongSentence(sentences.first(), FIRST_CHUNK_MAX_CHARS)
-        chunks.add(firstParts.first())
-
-        val remaining = firstParts.drop(1) + sentences.drop(1)
-        val cur = StringBuilder()
-        for (part in remaining) {
-            if (cur.isNotEmpty() && cur.length + 1 + part.length > NEXT_CHUNK_MAX_CHARS) {
-                chunks.add(cur.toString())
-                cur.setLength(0)
-            }
-            if (cur.isNotEmpty()) cur.append(' ')
-            cur.append(part)
-        }
-        if (cur.isNotEmpty()) {
-            chunks.add(cur.toString())
-        }
-        return chunks
-    }
-
-    /** Breaks an unusually long sentence at clause punctuation or spaces without chopping words. */
-    private fun splitOverlongSentence(sentence: String, limit: Int): List<String> {
-        if (sentence.length <= limit) return listOf(sentence)
-        val out = mutableListOf<String>()
-        var rest = sentence.trim()
-        while (rest.length > limit) {
-            val window = rest.substring(0, limit)
-            val breakAt = listOf(',', ';', ':')
-                .map { window.lastIndexOf(it) }
-                .maxOrNull()
-                ?.takeIf { it >= limit / 3 }
-                ?.let { it + 1 }
-                ?: window.lastIndexOf(' ').takeIf { it > 0 }
-                ?: limit
-            out.add(rest.substring(0, breakAt).trim())
-            rest = rest.substring(breakAt).trim()
-        }
-        if (rest.isNotEmpty()) out.add(rest)
-        return out
     }
 }
