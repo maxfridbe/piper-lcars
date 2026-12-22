@@ -1,6 +1,19 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+}
+
+val lcarsKeystoreFile = System.getenv("LCARS_KEYSTORE_FILE")
+val lcarsKeystorePropsFile = System.getenv("LCARS_KEYSTORE_PROPERTIES")
+val lcarsKeystoreProps = Properties().apply {
+    if (!lcarsKeystorePropsFile.isNullOrBlank()) {
+        val f = file(lcarsKeystorePropsFile)
+        if (f.exists()) {
+            f.inputStream().use { load(it) }
+        }
+    }
 }
 
 android {
@@ -19,9 +32,21 @@ android {
         }
     }
 
+    signingConfigs {
+        if (!lcarsKeystoreFile.isNullOrBlank() && file(lcarsKeystoreFile).exists()) {
+            create("release") {
+                storeFile = file(lcarsKeystoreFile)
+                storePassword = lcarsKeystoreProps.getProperty("storePassword") ?: "android"
+                keyAlias = lcarsKeystoreProps.getProperty("keyAlias") ?: "androidbase"
+                keyPassword = lcarsKeystoreProps.getProperty("keyPassword") ?: "android"
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 

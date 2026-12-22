@@ -153,17 +153,45 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
-      - name: Assemble Android TTS APK
+      - name: Prepare signing keystore
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PROPERTIES: ${{ secrets.ANDROID_KEYSTORE_PROPERTIES }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > /tmp/release.keystore
+            if [ -n "$ANDROID_KEYSTORE_PROPERTIES" ]; then
+              printf '%s\n' "$ANDROID_KEYSTORE_PROPERTIES" > /tmp/keystore.properties
+            else
+              printf 'storePassword=android\nkeyPassword=android\nkeyAlias=androidbase\n' > /tmp/keystore.properties
+            fi
+            echo "Using release keystore from repository secrets"
+          else
+            echo "::warning::ANDROID_KEYSTORE_B64 secret not set; generating ephemeral signing key"
+            keytool -genkey -v -keystore /tmp/release.keystore \
+              -storepass android -alias androidbase -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=LCARS Voice,O=piper-lcars,C=US"
+            printf 'storePassword=android\nkeyPassword=android\nkeyAlias=androidbase\n' > /tmp/keystore.properties
+          fi
+
+      - name: Assemble signed release Android TTS APK
         working-directory: android
         env:
           LCARS_VERSION_NAME: ${{ needs.version.outputs.version }}
           LCARS_VERSION_CODE: ${{ needs.version.outputs.android_code }}
-        run: gradle assembleDebug --no-daemon
+          LCARS_KEYSTORE_FILE: /tmp/release.keystore
+          LCARS_KEYSTORE_PROPERTIES: /tmp/keystore.properties
+        run: gradle assembleRelease --no-daemon
 
-      - name: Stage Android APK
+      - name: Verify and stage Android APK
         run: |
           mkdir -p dist
-          cp android/app/build/outputs/apk/debug/app-debug.apk "dist/lcars-tts-${{ needs.version.outputs.version }}-arm64.apk"
+          APK="dist/lcars-tts-${{ needs.version.outputs.version }}-arm64.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$APK"
+          BT_DIR=$(ls -d "${ANDROID_HOME}/build-tools/"* 2>/dev/null | sort -V | tail -n 1)
+          "${BT_DIR}/apksigner" verify --print-certs "$APK"
+          rm -f /tmp/release.keystore /tmp/keystore.properties
 
       - uses: actions/upload-artifact@v4
         with:
