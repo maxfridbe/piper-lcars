@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.87"
 description = "Minimal pure-Rust single-voice embedded Piper TTS engine for the LCARS computer voice"
-license = "MIT OR Apache-2.0"
+license = "GPL-3.0-or-later"
 repository = "https://github.com/maxfridbe/piper-lcars"
 readme = "README.md"
 keywords = ["tts", "piper", "vits", "lcars", "speech"]
@@ -19,6 +19,7 @@ name = "lcars-say"
 path = "src/main.rs"
 
 [dependencies]
+espeak-ng-phonemizer-us = { git = "https://github.com/maxfridbe/espeak-ng-phonemizer-us-rs" }
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 
 [profile.release]

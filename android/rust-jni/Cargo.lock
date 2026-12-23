@@ -37,6 +37,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "espeak-ng-phonemizer-us"
+version = "0.1.0"
+source = "git+https://github.com/maxfridbe/espeak-ng-phonemizer-us-rs#bd78fa88e3af4ccab448609ef084f2781dfd0bc6"
+
+[[package]]
 name = "jni"
 version = "0.21.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -105,6 +110,7 @@ dependencies = [
 name = "piper-lcars"
 version = "0.1.0"
 dependencies = [
+ "espeak-ng-phonemizer-us",
  "miniz_oxide",
 ]
 

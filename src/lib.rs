@@ -2,10 +2,10 @@
 
 //! Minimal pure-Rust single-voice embedded Piper TTS engine for LCARS.
 //!
-//! `piper-lcars` embeds a single FP16-packed `piper1-gpl` VITS voice and a
-//! compact `CMUdict` lexicon directly inside the compiled binary. It runs
-//! completely offline with zero C/C++ bindings, zero ONNX Runtime, zero
-//! `espeak-ng`, and zero network calls.
+//! `piper-lcars` embeds a single FP16-packed `piper1-gpl` VITS voice together
+//! with `espeak-ng-phonemizer-us` (a pure-Rust port of eSpeak NG's `en-US`
+//! phonemizer) directly inside the compiled binary. It runs completely offline
+//! with zero C/C++ bindings, zero ONNX Runtime, and zero network calls.
 //!
 //! # Examples
 //!
@@ -34,14 +34,11 @@ pub use crate::error::Error;
 pub use crate::text::{collapse_complex_text, expand_text};
 
 use crate::format::{decode_voice, encode_pcm16_le, write_wav};
-use crate::g2p::{Lexicon, Phonemizer, sentences};
+use crate::g2p::{Phonemizer, sentences};
 use crate::vits::{Vits, VitsParams};
 
 /// Embedded FP16-packed Piper LCARS voice asset (`assets/voice.bin`).
 const EMBEDDED_VOICE: &[u8] = include_bytes!("../assets/voice.bin");
-
-/// Embedded front-coded `CMUdict` asset (`assets/cmudict.bin`).
-const EMBEDDED_CMUDICT: &[u8] = include_bytes!("../assets/cmudict.bin");
 
 /// Default silence inserted between sentences in seconds.
 const DEFAULT_SENTENCE_SILENCE_S: f32 = 0.2;
@@ -149,25 +146,24 @@ pub struct Synthesizer {
 }
 
 impl Synthesizer {
-    /// Loads the embedded LCARS voice and `CMUdict` lexicon from binary assets.
+    /// Loads the embedded LCARS voice and pure-Rust eSpeak NG `en-US` phonemizer.
     ///
     /// # Errors
     ///
-    /// Returns an [`Error`] if the embedded voice or dictionary asset is corrupt.
+    /// Returns an [`Error`] if the embedded voice or phonemizer tables are corrupt.
     pub fn new() -> Result<Self, Error> {
-        Self::from_packed_bytes(EMBEDDED_VOICE, EMBEDDED_CMUDICT)
+        Self::from_packed_bytes(EMBEDDED_VOICE)
     }
 
-    /// Loads a synthesizer from explicit packed `PLCV` voice and `PLCD` dictionary blobs.
+    /// Loads a synthesizer from an explicit packed `PLCV` voice blob.
     ///
     /// # Errors
     ///
-    /// Returns an [`Error`] if either binary blob cannot be decoded or fails validation.
-    pub fn from_packed_bytes(voice_bytes: &[u8], cmudict_bytes: &[u8]) -> Result<Self, Error> {
+    /// Returns an [`Error`] if the voice blob or phonemizer tables fail validation.
+    pub fn from_packed_bytes(voice_bytes: &[u8]) -> Result<Self, Error> {
         let voice = decode_voice(voice_bytes)?;
         let vits = Vits::from_asset(voice)?;
-        let lexicon = Lexicon::from_packed_bytes(cmudict_bytes)?;
-        let phonemizer = Phonemizer::new(lexicon);
+        let phonemizer = Phonemizer::new()?;
         Ok(Self { vits, phonemizer })
     }
 

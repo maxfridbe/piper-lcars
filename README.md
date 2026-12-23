@@ -17,13 +17,13 @@
 
 An ultra-minimal, pure-Rust, single-voice embedded [Piper (`piper1-gpl`)](https://github.com/OHF-Voice/piper1-gpl) text-to-speech engine, CLI (`lcars-say`), Android `TextToSpeechService` + document reader APK, and browser WASM console for the Star Trek LCARS computer voice, ported from [Remade-With-Rust/mercury](https://github.com/Remade-With-Rust/mercury).
 
-Everything—the fine-tuned FP16 VITS neural voice weights and front-coded CMUdict lexicon—is compiled directly into a single self-contained binary with **zero external runtime dependencies**.
+Everything—the fine-tuned FP16 VITS neural voice weights and embedded eSpeak NG `en-US` phonemizer tables—is compiled directly into a single self-contained binary with **zero external runtime dependencies**.
 
 ## Highlights
 
-- **Single self-contained binary (~28 MB)**: ~400 KB of Rust code + ~27.5 MB byte-shuffled FP16+deflate Piper voice + ~728 KB front-coded CMUdict.
-- **Zero C/C++ or Python dependencies**: no ONNX Runtime, no `espeak-ng`, no `candle`, no TLS/network stack.
-- **1 runtime crate (`miniz_oxide`) & `#![forbid(unsafe_code)]`**: 100% safe pure Rust core.
+- **Single self-contained binary (~28 MB)**: ~450 KB of Rust code + ~27.5 MB byte-shuffled FP16+deflate Piper voice + ~292 KB embedded eSpeak NG `en-US` phonemizer tables.
+- **Zero C/C++ or Python dependencies**: no ONNX Runtime, no system `libespeak-ng`, no `candle`, no TLS/network stack.
+- **Pure safe Rust (`#![forbid(unsafe_code)]`)**: only 2 Rust dependencies (`miniz_oxide` + [`espeak-ng-phonemizer-us`](https://github.com/maxfridbe/espeak-ng-phonemizer-us-rs), both pure safe Rust).
 - **Cross-platform builds via GitHub Actions**:
   - **Linux**: `lcars-say-linux-x86_64`
   - **Windows**: `lcars-say-windows-x86_64.exe`
@@ -154,9 +154,9 @@ piper-lcars = { git = "https://github.com/maxfridbe/piper-lcars", branch = "main
 ### What It Takes & What Gets Pulled In
 
 - **Rust toolchain**: Rust `1.87+` (Edition 2024).
-- **Zero native/system dependencies**: no C/C++ compiler, no `cmake`, no `espeak-ng`, no ONNX Runtime, no Python, and no network calls at runtime. Only **1 transitive Rust crate** (`miniz_oxide`) is pulled in, and the crate enforces `#![forbid(unsafe_code)]`.
-- **Self-contained voice assets**: `assets/voice.bin` (~27.5 MB) and `assets/cmudict.bin` (~728 KB) live directly in the Git repo and are embedded into your binary via `include_bytes!`. Cargo downloads ~28 MB once when fetching the git dependency, and your compiled executable needs **zero external model files** at runtime.
-- **Initialization & concurrency**: `Synthesizer::new()` decompresses the embedded voice and CMUdict once (~0.35 s, ~63 MiB resident weights). `Synthesizer` is `Send + Sync`, so create it once (e.g., in a `OnceLock` or `Arc<Synthesizer>`) and reuse it across requests/threads.
+- **Zero native/system dependencies**: no C/C++ compiler, no `cmake`, no system `libespeak-ng`, no ONNX Runtime, no Python, and no network calls at runtime. Only **2 pure-Rust dependencies** (`miniz_oxide` and [`espeak-ng-phonemizer-us`](https://github.com/maxfridbe/espeak-ng-phonemizer-us-rs)) are pulled in, and both enforce `#![forbid(unsafe_code)]`.
+- **Self-contained voice assets**: `assets/voice.bin` (~27.5 MB) and the 292 KB eSpeak NG `en-US` tables are embedded into your binary via `include_bytes!`. Cargo downloads ~28 MB once when fetching the git dependencies, and your compiled executable needs **zero external model files** at runtime.
+- **Initialization & concurrency**: `Synthesizer::new()` decompresses the embedded voice and loads the eSpeak NG tables once (~0.35 s, ~63 MiB resident weights). `Synthesizer` is `Send + Sync`, so create it once (e.g., in a `OnceLock` or `Arc<Synthesizer>`) and reuse it across requests/threads.
 - **CPU throughput tip**: Build with `RUSTFLAGS="-C target-cpu=native" cargo build --release` when targeting a known CPU (enables AVX2/FMA/AVX-512 or NEON auto-vectorization for 3–5× faster synthesis).
 
 ```rust
@@ -190,14 +190,13 @@ fn main() -> Result<(), piper_lcars::Error> {
 ├── docs/
 │   └── TRAINING.md               End-to-end guide for training a custom embedded voice
 ├── assets/
-│   ├── voice.bin                 Embedded FP16+deflate LCARS Piper VITS voice (~27.5 MB)
-│   └── cmudict.bin               Embedded front-coded+deflate CMUdict (~728 KB)
+│   └── voice.bin                 Embedded FP16+deflate LCARS Piper VITS voice (~27.5 MB)
 ├── src/
 │   ├── lib.rs                    Public API (Synthesizer, SynthesisOptions, Audio, Error)
 │   ├── main.rs                   lcars-say standalone CLI
 │   ├── text.rs                   Opt-in collapse_complex_text & expand_text preprocessors
-│   ├── g2p.rs                    Sentence splitter, CMUdict lookup, espeak-compatible G2P
-│   ├── format.rs                 PLCV/PLCD asset readers, IEEE-754 f16 decoder, WAV encoder
+│   ├── g2p.rs                    Sentence splitter, espeak-ng-phonemizer-us wrapper, Piper ID map
+│   ├── format.rs                 PLCV asset reader, IEEE-754 f16 decoder, WAV encoder
 │   ├── kernels.rs                Safe (#![forbid(unsafe_code)]) DSP & linear algebra kernels
 │   ├── vits.rs                   Flat Vec<f32> VITS inference engine
 │   └── error.rs                  Canonical Error struct with Backtrace
@@ -218,9 +217,9 @@ fn main() -> Result<(), piper_lcars::Error> {
 | Component | Raw Size | Embedded Size |
 |---|---:|---:|
 | Piper `medium` VITS weights (15.65M params) | 63.2 MB (FP32 `.onnx`) | ~27.5 MB (byte-shuffled FP16 + deflate) |
-| CMUdict lexicon (126k entries) | 3.5 MB (`cmudict.dict`) | ~728 KB (front-coded + 1-byte phones + deflate) |
-| `lcars-say` Rust executable (LTO + stripped) | — | ~400 KB |
-| **Total standalone binary / Android APK** | — | **~28–29 MB** |
+| eSpeak NG `en-US` phonemizer tables (`en_dict`, `phontab`, `phonindex`) | 292 KB | ~292 KB (embedded in `espeak-ng-phonemizer-us`) |
+| `lcars-say` Rust executable (LTO + stripped) | — | ~450 KB |
+| **Total standalone binary / Android APK** | — | **~28 MB** |
 
 ## Training & Packing a Different Embedded Voice
 
@@ -240,7 +239,7 @@ cargo build --release
 
 ## Credits & License
 
-- **Code**: Dual-licensed under `MIT OR Apache-2.0`.
-- **VITS & clean-room en-US G2P design**: ported from [Remade-With-Rust/mercury](https://github.com/Remade-With-Rust/mercury) (`ffai-mercury`).
+- **License**: `GPL-3.0-or-later` (matching `piper1-gpl` and `espeak-ng`).
+- **VITS engine**: ported from [Remade-With-Rust/mercury](https://github.com/Remade-With-Rust/mercury) (`ffai-mercury`).
 - **Voice architecture & training**: [OHF-Voice/piper1-gpl](https://github.com/OHF-Voice/piper1-gpl).
-- **Pronunciation lexicon**: [CMUdict](https://github.com/cmusphinx/cmudict) (BSD-2-Clause).
+- **en-US IPA phonemizer**: [espeak-ng-phonemizer-us-rs](https://github.com/maxfridbe/espeak-ng-phonemizer-us-rs), a pure-Rust port of [eSpeak NG](https://github.com/espeak-ng/espeak-ng).

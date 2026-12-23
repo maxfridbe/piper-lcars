@@ -1,6 +1,6 @@
 // Rust guideline compliant 2026-02-21
 
-//! Binary asset decoding (FP16/FP32 voice pack, compact `CMUdict`) and WAV output.
+//! Binary asset decoding (FP16/FP32 voice pack) and WAV output.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -9,9 +9,6 @@ use crate::error::Error;
 
 /// Magic header for packed Piper voice files (`PLCV`).
 const VOICE_MAGIC: [u8; 4] = *b"PLCV";
-
-/// Magic header for packed `CMUdict` files (`PLCD`).
-const DICT_MAGIC: [u8; 4] = *b"PLCD";
 
 /// Current binary asset format version.
 const FORMAT_VERSION: u16 = 1;
@@ -299,36 +296,6 @@ fn decode_tensors(cur: &mut Cursor<'_>) -> Result<HashMap<String, TensorData>, E
         tensors.insert(name, TensorData { dims, data });
     }
     Ok(tensors)
-}
-
-/// Parses a packed `PLCD` front-coded `CMUdict` asset into sorted `(word, phones)` entries.
-pub(crate) fn decode_cmudict(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, Error> {
-    let raw = inflate_envelope(bytes, DICT_MAGIC)?;
-    let mut cur = Cursor::new(&raw);
-    let count = cur.read_u32()? as usize;
-    let mut entries = Vec::with_capacity(count);
-    let mut prev = Vec::<u8>::new();
-
-    for _ in 0..count {
-        let prefix = usize::from(cur.read_u8()?);
-        let suffix_len = usize::from(cur.read_u8()?);
-        let phones_len = usize::from(cur.read_u8()?);
-        if prefix > prev.len() {
-            return Err(Error::invalid_asset(
-                "cmudict prefix length exceeds previous word",
-            ));
-        }
-        let suffix = cur.take(suffix_len)?;
-        let phones = cur.take(phones_len)?.to_vec();
-
-        prev.truncate(prefix);
-        prev.extend_from_slice(suffix);
-        let word = String::from_utf8(prev.clone())
-            .map_err(|err| Error::invalid_asset(format!("cmudict non-UTF-8 word: {err}")))?;
-        entries.push((word, phones));
-    }
-
-    Ok(entries)
 }
 
 /// Quantizes `[-1.0, 1.0]` floating-point samples into little-endian signed 16-bit PCM.
